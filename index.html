@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Closet">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>Closet</title>
+</head>
+<body>
+  <header class="topbar">
+    <h1>Closet</h1>
+    <span id="sync" class="sync" aria-live="polite"></span>
+  </header>
+
+  <main>
+    <!-- Board -->
+    <section id="view-board" class="view">
+      <p id="board-empty" class="empty" hidden>No items yet. Tap + to add your first piece.</p>
+      <div id="board" class="board"></div>
+    </section>
+
+    <!-- Add item -->
+    <section id="view-add" class="view" hidden>
+      <h2>Add item</h2>
+      <label class="photo-pick">
+        <input id="photo-input" type="file" accept="image/*" capture="environment">
+        <img id="photo-preview" alt="" hidden>
+        <span id="photo-hint">Tap to take a photo</span>
+      </label>
+      <form id="add-form">
+        <label>Category
+          <select name="category" required></select>
+        </label>
+        <label>Brand <input name="brand" autocomplete="off"></label>
+        <label>Color
+          <select name="color_primary"><option value=""></option></select>
+        </label>
+        <label>Size <input name="size" autocomplete="off"></label>
+        <label>Price paid <input name="price_paid" inputmode="decimal"></label>
+        <label>Notes <textarea name="notes" rows="2"></textarea></label>
+        <button type="submit" class="primary">Save item</button>
+      </form>
+    </section>
+
+    <!-- Settings -->
+    <section id="view-settings" class="view" hidden>
+      <h2>Settings</h2>
+      <form id="settings-form">
+        <label>Apps Script web app URL
+          <input name="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
+        </label>
+        <label>Passphrase
+          <input name="passphrase" type="password" required>
+        </label>
+        <button type="submit" class="primary">Save and test connection</button>
+      </form>
+      <p id="settings-status" class="status"></p>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-view="board" class="active">Closet</button>
+    <button data-view="add" class="add">+</button>
+    <button data-view="settings">Settings</button>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
