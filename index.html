@@ -21,6 +21,7 @@
   <main>
     <!-- Board -->
     <section id="view-board" class="view">
+      <input id="search" type="search" class="search" placeholder="Search brand, color, type, store…" autocomplete="off">
       <div class="filters">
         <button type="button" data-filter="all" class="on">All <span id="count-all"></span></button>
         <button type="button" data-filter="needs">Needs details <span id="count-needs"></span></button>
@@ -41,6 +42,8 @@
         <button type="button" id="btn-camera" class="secondary">Take photo</button>
         <button type="button" id="btn-library" class="secondary">Choose from library</button>
       </div>
+      <button type="button" id="btn-scan" class="secondary scan-btn">Scan tag barcode</button>
+      <p id="scan-status" class="status" hidden></p>
       <div id="photo-review" class="photo-review" hidden>
         <div class="seg" role="radiogroup" aria-label="Photo style">
           <button type="button" data-mode="cut" class="on">Cut-out</button>
@@ -118,6 +121,9 @@
       <label class="toggle"><input type="checkbox" id="opt-cutout" checked> Remove backgrounds automatically</label>
       <button type="button" id="btn-preload" class="secondary">Download cut-out tool now (about 40 MB)</button>
       <p id="preload-status" class="status">The tool downloads once, the first time you use it. Best on Wi-Fi.</p>
+      <button type="button" id="btn-test-cutout" class="secondary">Test background removal</button>
+      <div id="cutout-test" class="cutout-test" hidden><img id="cutout-test-img" alt="Test result"></div>
+      <p id="cutout-status" class="status"></p>
     </section>
   </main>
 
@@ -132,7 +138,7 @@
     <video id="cam-video" playsinline autoplay muted></video>
     <div class="cam-guide" aria-hidden="true">
       <div class="cam-frame"></div>
-      <p>Lay it flat on a plain surface and fill the frame</p>
+      <p id="cam-tip">Lay it flat on a plain surface and fill the frame</p>
     </div>
     <div class="cam-controls">
       <button type="button" id="cam-cancel">Cancel</button>

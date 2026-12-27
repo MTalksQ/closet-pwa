@@ -101,3 +101,10 @@ button.link.center { display: block; margin: 10px auto 0; }
 .filters span { opacity: .6; }
 .tile { position: relative; }
 .tile .dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #ff9500; }
+
+/* Search, scan, diagnostics */
+.search { margin: 0 0 10px; -webkit-appearance: none; border-radius: 10px; background: #f2f2f7; border-color: #f2f2f7; }
+.scan-btn { margin: -6px 0 16px; }
+.cutout-test { margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; width: 160px; }
+.cutout-test img { width: 100%; display: block; }
+.camera.scan .cam-frame { aspect-ratio: 5 / 2; width: 84%; }

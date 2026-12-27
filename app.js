@@ -1,4 +1,4 @@
-/* Digital Closet — Phase 1 (cut-out, pickers, full details, edit, Needs details filter)
+/* Digital Closet — Phase 1 (cut-out, pickers, full details, edit, filters, search, barcode)
  * Talks to the Apps Script web app. Saves locally first, uploads in the
  * background, and caches thumbnails on the phone.
  */
@@ -20,10 +20,13 @@ const PICKS = {
   pattern:  { base: PATTERNS, newLabel: 'Other pattern…' },
   store:    { base: [], newLabel: '+ Add new store…' },
 };
+const SEARCH_FIELDS = ['brand', 'category', 'subcategory', 'color_primary', 'color_secondary', 'size', 'material', 'pattern', 'season', 'store', 'condition', 'notes'];
 // An item "needs details" until it has a photo, brand, color and size.
 const needsDetails = (it) => !it.tile_file_id && !it._localTile || !it.brand || !it.color_primary || !it.size;
 const NEW = '__new__';
 const BG_LIB = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm';
+const SCAN_LIB = 'https://cdn.jsdelivr.net/npm/barcode-detector@3.2.6/dist/es/ponyfill.min.js';
+const SCAN_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
 const BG_CONFIG = { model: 'isnet_quint8', output: { format: 'image/png' } };
 
 const DEFAULT_SETTINGS = {
@@ -40,6 +43,7 @@ const state = {
   options: readJSON(OPTS_KEY, { cutout: true }),
   syncing: false,
   filter: 'all',
+  query: '',
   editing: null, // item being edited, or null when adding
 };
 
@@ -141,6 +145,17 @@ function toTile(src, box, side = 800) {
 
 // ---------- background cut-out (runs on the phone) ----------
 
+const errText = (e) => (e && (e.message || e.name)) ? `${e.name || 'Error'}: ${e.message || ''}`.slice(0, 300) : String(e).slice(0, 300);
+function recordCutoutError(e) {
+  state.options.lastCutoutError = `${new Date().toLocaleString()} — ${errText(e)}`;
+  writeJSON(OPTS_KEY, state.options);
+  showCutoutStatus();
+}
+function showCutoutStatus() {
+  const el = document.getElementById('cutout-status');
+  if (el) el.textContent = state.options.lastCutoutError ? 'Last problem: ' + state.options.lastCutoutError : '';
+}
+
 let bgLibPromise = null;
 function loadBgLib() {
   if (!bgLibPromise) {
@@ -216,9 +231,12 @@ async function renderBoard() {
   const needs = all.filter(needsDetails);
   $('#count-all').textContent = all.length || '';
   $('#count-needs').textContent = needs.length || '';
-  const shown = state.filter === 'needs' ? needs : all;
+  const q = state.query.trim().toLowerCase();
+  const matches = (it) => !q || q.split(/\s+/).every((w) => SEARCH_FIELDS.some((k) => String(it[k] ?? '').toLowerCase().includes(w)));
+  const shown = (state.filter === 'needs' ? needs : all).filter(matches);
   $('#board-empty').textContent = state.filter === 'needs'
     ? 'Nothing needs details. Nice.' : 'No items yet. Tap + to add your first piece.';
+  if (q && !shown.length) $('#board-empty').textContent = 'No matches.';
   $('#board-empty').hidden = shown.length > 0;
 
   const cats = [...state.settings.categories];
@@ -349,7 +367,10 @@ async function processPhoto(src) {
     photo.mode = 'cut';
   } catch (e) {
     console.warn('Cut-out failed', e);
-    toast(e.message && e.message.startsWith('Could not') ? e.message + ' Using the original.' : 'Background removal is not available right now. Using the original.');
+    recordCutoutError(e);
+    toast(e.message && e.message.startsWith('Could not')
+      ? e.message + ' Using the original.'
+      : 'Background removal failed, so the original was used. Details are in Settings.');
   } finally {
     setBusy(null);
     if (state.photo === photo) showPhoto();
@@ -380,22 +401,37 @@ document.querySelectorAll('#photo-review .seg button').forEach((b) => b.addEvent
 
 // Live camera with the outline guide. Falls back to the system camera.
 let camStream = null;
-async function openCamera() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return $('#camera-input').click();
+let camMode = 'photo';
+let scanTimer = null;
+async function startCamera(mode) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
   try {
     camStream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1920 } },
     });
   } catch (e) {
-    return $('#camera-input').click();
+    return false;
   }
+  camMode = mode;
   const v = $('#cam-video');
   v.srcObject = camStream;
+  $('#camera').classList.toggle('scan', mode === 'scan');
+  $('#cam-tip').textContent = mode === 'scan'
+    ? 'Point at the barcode on the tag. Hold steady.'
+    : 'Lay it flat on a plain surface and fill the frame';
+  $('#cam-shutter').hidden = mode === 'scan';
+  $('#cam-library').hidden = mode === 'scan';
   $('#camera').hidden = false;
   try { await v.play(); } catch {}
+  return true;
+}
+async function openCamera() {
+  if (!(await startCamera('photo'))) $('#camera-input').click();
 }
 function closeCamera() {
+  clearTimeout(scanTimer);
+  scanTimer = null;
   if (camStream) camStream.getTracks().forEach((t) => t.stop());
   camStream = null;
   $('#cam-video').srcObject = null;
@@ -410,6 +446,116 @@ $('#cam-shutter').addEventListener('click', async () => {
   closeCamera();
   await processPhoto(frame);
 });
+
+// ---------- barcode scan + lookup ----------
+
+let detectorPromise = null;
+function getDetector() {
+  if (!detectorPromise) {
+    detectorPromise = (async () => {
+      if (window.__scanOverride) return window.__scanOverride;
+      if ('BarcodeDetector' in window) {
+        try {
+          const supported = await window.BarcodeDetector.getSupportedFormats();
+          const formats = SCAN_FORMATS.filter((f) => supported.includes(f));
+          if (formats.length) return new window.BarcodeDetector({ formats });
+        } catch {}
+      }
+      const { BarcodeDetector } = await import(SCAN_LIB);
+      return new BarcodeDetector({ formats: SCAN_FORMATS });
+    })().catch((e) => { detectorPromise = null; throw e; });
+  }
+  return detectorPromise;
+}
+
+function setScanStatus(text) {
+  $('#scan-status').hidden = !text;
+  $('#scan-status').textContent = text || '';
+}
+
+$('#btn-scan').addEventListener('click', async () => {
+  setScanStatus('Starting scanner…');
+  let detector;
+  try {
+    detector = await getDetector();
+  } catch (e) {
+    return setScanStatus('The scanner could not load. Check your connection, or type the barcode under More details.');
+  }
+  if (!(await startCamera('scan'))) return setScanStatus('Camera access is needed to scan. You can type the barcode under More details.');
+  setScanStatus('');
+  const v = $('#cam-video');
+  const grab = document.createElement('canvas');
+  const tick = async () => {
+    if (!camStream) return;
+    if (v.videoWidth) {
+      // Scan the middle band where the guide frame sits.
+      const w = v.videoWidth, h = v.videoHeight;
+      const bw = Math.round(w * 0.9), bh = Math.round(Math.min(h, bw * 0.5));
+      grab.width = Math.min(1280, bw);
+      grab.height = Math.round(grab.width * bh / bw);
+      grab.getContext('2d').drawImage(v, (w - bw) / 2, (h - bh) / 2, bw, bh, 0, 0, grab.width, grab.height);
+      try {
+        const found = await detector.detect(grab);
+        const code = found && found[0] && String(found[0].rawValue || '').trim();
+        if (code) {
+          closeCamera();
+          if (navigator.vibrate) navigator.vibrate(60);
+          return onBarcode(code);
+        }
+      } catch {}
+    }
+    scanTimer = setTimeout(tick, 250);
+  };
+  tick();
+});
+
+async function onBarcode(code) {
+  const form = $('#add-form');
+  form.barcode.value = code;
+  setScanStatus(`Barcode ${code}. Looking it up…`);
+  let product = null;
+  try {
+    ({ product } = await api('lookup', { code }));
+  } catch (e) {
+    return setScanStatus(`Barcode ${code} saved. ${navigator.onLine ? e.message : 'Lookup needs a connection.'}`);
+  }
+  if (!product) return setScanStatus(`Barcode ${code} saved. No product info found, which is common for store tags.`);
+  const filled = [];
+  if (product.brand && !pickValue('brand')) { await setPick('brand', product.brand); filled.push('brand'); }
+  if (product.size && !pickValue('size')) { await setPick('size', product.size); filled.push('size'); }
+  if (product.color && !form.color_primary.value) {
+    const c = matchColor(product.color);
+    if (c) { form.color_primary.value = c; filled.push('color'); }
+  }
+  if (product.title && !form.notes.value) { form.notes.value = product.title; filled.push('description'); }
+  setScanStatus(`Found: ${product.title || product.brand || code}.` + (filled.length ? ` Filled in ${filled.join(', ')}.` : ''));
+}
+
+function matchColor(text) {
+  const t = String(text).toLowerCase();
+  const colors = [...state.settings.colors].sort((a, b) => b.length - a.length);
+  return colors.find((c) => t === c.toLowerCase()) || colors.find((c) => t.includes(c.toLowerCase())) || '';
+}
+
+const pickValue = (field) => {
+  const f = $('#add-form');
+  const v = f.elements[field + '_pick'].value;
+  return v === NEW ? f.elements[field + '_new'].value.trim() : v;
+};
+
+async function setPick(field, value) {
+  const f = $('#add-form');
+  const sel = f.elements[field + '_pick'];
+  const entry = f.elements[field + '_new'];
+  const match = (await pickOptions(field)).find((o) => o.toLowerCase() === value.toLowerCase());
+  if (match) {
+    sel.value = match;
+    entry.hidden = true; entry.required = false; entry.value = '';
+  } else {
+    sel.value = NEW;
+    entry.hidden = false; entry.required = true; entry.value = value;
+  }
+}
 
 // ---------- brand + size pickers ----------
 
@@ -507,6 +653,7 @@ async function readForm(form) {
 
 function resetForm() {
   const form = $('#add-form');
+  setScanStatus('');
   const keepCat = form.category.value;
   form.reset();
   if (!state.editing) form.category.value = keepCat;
@@ -550,6 +697,7 @@ async function openEdit(item) {
   $('#btn-cancel-edit').hidden = false;
   $('#photo-actions').hidden = true;
   $('#photo-review').hidden = true;
+  $('#btn-scan').hidden = true;
   $('#photo-hint').hidden = !!item.tile_file_id;
   $('#photo-hint').textContent = 'No photo for this item.';
   $('#photo-preview').hidden = true;
@@ -562,6 +710,7 @@ function leaveEdit() {
   $('#add-title').textContent = 'Add item';
   $('#btn-save').textContent = 'Save item';
   $('#btn-cancel-edit').hidden = true;
+  $('#btn-scan').hidden = false;
   resetForm();
   resetPhoto();
 }
@@ -643,6 +792,42 @@ $('#btn-preload').addEventListener('click', async () => {
   }
 });
 
+// Run the cut-out on a built-in sample so problems can be seen without a photo.
+function sampleCanvas() {
+  const c = document.createElement('canvas');
+  c.width = 600; c.height = 800;
+  const x = c.getContext('2d');
+  x.fillStyle = '#c9c2b8'; x.fillRect(0, 0, 600, 800);
+  x.fillStyle = '#7a4a2a';
+  x.beginPath();
+  x.moveTo(150, 170); x.lineTo(240, 130); x.quadraticCurveTo(300, 175, 360, 130); x.lineTo(450, 170);
+  x.lineTo(520, 300); x.lineTo(455, 335); x.lineTo(440, 300); x.lineTo(440, 650); x.lineTo(160, 650);
+  x.lineTo(160, 300); x.lineTo(145, 335); x.lineTo(80, 300); x.closePath(); x.fill();
+  return c;
+}
+$('#btn-test-cutout').addEventListener('click', async () => {
+  const status = $('#cutout-status');
+  const btn = $('#btn-test-cutout');
+  btn.disabled = true;
+  $('#cutout-test').hidden = true;
+  const t0 = performance.now();
+  try {
+    const { canvas, box } = await cutOut(sampleCanvas(), (t) => { status.textContent = t; });
+    const tile = toTile(canvas, box);
+    $('#cutout-test-img').src = dataUrl(tile);
+    $('#cutout-test').hidden = false;
+    state.options.lastCutoutError = '';
+    writeJSON(OPTS_KEY, state.options);
+    status.textContent = `Background removal works on this phone (${((performance.now() - t0) / 1000).toFixed(1)} s).`;
+  } catch (e) {
+    recordCutoutError(e);
+    status.textContent = 'Test failed. ' + errText(e) + (window.crossOriginIsolated ? '' : ' (not isolated)');
+  } finally {
+    btn.disabled = false;
+  }
+});
+showCutoutStatus();
+
 // ---------- navigation + toast ----------
 
 function show(view, keepEdit) {
@@ -652,6 +837,7 @@ function show(view, keepEdit) {
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+$('#search').addEventListener('input', (e) => { state.query = e.target.value; renderBoard(); });
 document.querySelectorAll('.filters button').forEach((b) => b.addEventListener('click', () => {
   state.filter = b.dataset.filter;
   document.querySelectorAll('.filters button').forEach((x) => x.classList.toggle('on', x === b));

@@ -1,6 +1,6 @@
 // Caches the app shell so the closet opens offline, and keeps the cut-out tool after its first download.
 // Google calls always go to the network.
-const CACHE = 'closet-v2';
+const CACHE = 'closet-v3';
 const MODEL_CACHE = 'closet-models-v1';
 const MODEL_HOSTS = ['staticimgly.com', 'cdn.jsdelivr.net'];
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
