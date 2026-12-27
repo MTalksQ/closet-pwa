@@ -28,20 +28,40 @@
     <!-- Add item -->
     <section id="view-add" class="view" hidden>
       <h2>Add item</h2>
-      <label class="photo-pick">
-        <input id="photo-input" type="file" accept="image/*" capture="environment">
+      <div class="photo-box">
         <img id="photo-preview" alt="" hidden>
-        <span id="photo-hint">Tap to take a photo</span>
-      </label>
+        <p id="photo-hint">Take a photo of the item laid flat on a plain surface.</p>
+        <div id="photo-busy" class="busy" hidden><span class="spinner"></span><span id="photo-busy-text">Working…</span></div>
+      </div>
+      <div id="photo-actions" class="photo-actions">
+        <button type="button" id="btn-camera" class="secondary">Take photo</button>
+        <button type="button" id="btn-library" class="secondary">Choose from library</button>
+      </div>
+      <div id="photo-review" class="photo-review" hidden>
+        <div class="seg" role="radiogroup" aria-label="Photo style">
+          <button type="button" data-mode="cut" class="on">Cut-out</button>
+          <button type="button" data-mode="plain">Original</button>
+        </div>
+        <button type="button" id="btn-retake" class="link">Retake</button>
+      </div>
+      <input id="camera-input" type="file" accept="image/*" capture="environment" hidden>
+      <input id="library-input" type="file" accept="image/*" hidden>
+
       <form id="add-form">
         <label>Category
           <select name="category" required></select>
         </label>
-        <label>Brand <input name="brand" autocomplete="off"></label>
+        <label>Brand
+          <select name="brand_pick"></select>
+        </label>
+        <input name="brand_new" class="new-entry" placeholder="New brand name" autocomplete="off" hidden>
         <label>Color
           <select name="color_primary"><option value=""></option></select>
         </label>
-        <label>Size <input name="size" autocomplete="off"></label>
+        <label>Size
+          <select name="size_pick"></select>
+        </label>
+        <input name="size_new" class="new-entry" placeholder="Size (for example 32x30, 9.5, OS)" autocomplete="off" hidden>
         <label>Price paid <input name="price_paid" inputmode="decimal"></label>
         <label>Notes <textarea name="notes" rows="2"></textarea></label>
         <button type="submit" class="primary">Save item</button>
@@ -61,6 +81,11 @@
         <button type="submit" class="primary">Save and test connection</button>
       </form>
       <p id="settings-status" class="status"></p>
+
+      <h2 class="spaced">Photos</h2>
+      <label class="toggle"><input type="checkbox" id="opt-cutout" checked> Remove backgrounds automatically</label>
+      <button type="button" id="btn-preload" class="secondary">Download cut-out tool now (about 40 MB)</button>
+      <p id="preload-status" class="status">The tool downloads once, the first time you use it. Best on Wi-Fi.</p>
     </section>
   </main>
 
@@ -69,6 +94,20 @@
     <button data-view="add" class="add">+</button>
     <button data-view="settings">Settings</button>
   </nav>
+
+  <!-- Live camera with outline guide -->
+  <div id="camera" class="camera" hidden>
+    <video id="cam-video" playsinline autoplay muted></video>
+    <div class="cam-guide" aria-hidden="true">
+      <div class="cam-frame"></div>
+      <p>Lay it flat on a plain surface and fill the frame</p>
+    </div>
+    <div class="cam-controls">
+      <button type="button" id="cam-cancel">Cancel</button>
+      <button type="button" id="cam-shutter" class="shutter" aria-label="Take photo"></button>
+      <button type="button" id="cam-library">Library</button>
+    </div>
+  </div>
 
   <div id="toast" class="toast" hidden></div>
   <script src="app.js"></script>

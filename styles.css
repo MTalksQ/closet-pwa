@@ -9,6 +9,7 @@
   background: var(--bg);
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
 
 .topbar {
@@ -49,3 +50,34 @@ button.primary:disabled { opacity: .5; }
 .tabbar button.add { font-size: 28px; line-height: 1; width: 48px; height: 48px; border-radius: 24px; background: var(--accent); color: #fff; }
 
 .toast { position: fixed; left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); padding: 12px 14px; background: var(--ink); color: #fff; border-radius: 10px; font-size: 14px; }
+
+/* Photo capture + review */
+.photo-box { position: relative; display: grid; place-items: center; aspect-ratio: 1; border: 1px dashed var(--quiet); border-radius: 12px; margin-bottom: 10px; overflow: hidden; color: var(--quiet); text-align: center; padding: 0 24px; background: #fff; }
+.photo-box img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
+.photo-box p { font-size: 14px; margin: 0; }
+.busy { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; background: rgba(255,255,255,.85); color: var(--ink); font-size: 14px; }
+.spinner { width: 26px; height: 26px; border: 3px solid var(--line); border-top-color: var(--ink); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.photo-actions { display: flex; gap: 8px; margin-bottom: 16px; }
+.photo-actions button { flex: 1; }
+button.secondary { padding: 12px; font-size: 15px; font-weight: 600; border: 1px solid var(--ink); border-radius: 10px; background: #fff; color: var(--ink); width: 100%; }
+.photo-review { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; padding: 2px; background: #f2f2f7; }
+.seg button { border: 0; background: none; padding: 7px 14px; font-size: 14px; border-radius: 7px; color: var(--quiet); }
+.seg button.on { background: #fff; color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.seg button:disabled { opacity: .4; }
+button.link { border: 0; background: none; color: var(--ink); text-decoration: underline; font-size: 14px; padding: 6px; }
+.new-entry { margin: -6px 0 12px; }
+.spaced { margin-top: 28px; }
+.toggle { display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--ink); margin-bottom: 12px; }
+.toggle input { width: auto; margin: 0; transform: scale(1.3); }
+
+/* Camera */
+.camera { position: fixed; inset: 0; z-index: 20; background: #000; }
+.camera video { width: 100%; height: 100%; object-fit: cover; }
+.cam-guide { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.cam-frame { width: 78%; aspect-ratio: 3 / 4; max-height: 62%; border: 2px dashed rgba(255,255,255,.9); border-radius: 18px; box-shadow: 0 0 0 9999px rgba(0,0,0,.35); }
+.cam-guide p { color: #fff; font-size: 14px; margin: 14px 24px 0; text-align: center; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.cam-controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-around; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); }
+.cam-controls button { background: none; border: 0; color: #fff; font-size: 16px; width: 80px; }
+.cam-controls .shutter { width: 72px; height: 72px; border-radius: 50%; background: #fff; border: 5px solid rgba(255,255,255,.45); background-clip: padding-box; }

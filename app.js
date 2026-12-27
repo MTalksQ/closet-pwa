@@ -1,4 +1,4 @@
-/* Digital Closet — Phase 0 app shell
+/* Digital Closet — Phase 1 (step 1: background cut-out, brand + size pickers)
  * Talks to the Apps Script web app. Saves locally first, uploads in the
  * background, and caches thumbnails on the phone.
  */
@@ -8,6 +8,11 @@ const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
 const SETTINGS_KEY = 'closet.settings';
+const OPTS_KEY = 'closet.options';
+const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
+const NEW = '__new__';
+const BG_LIB = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm';
+const BG_CONFIG = { model: 'isnet_quint8', output: { format: 'image/png' } };
 
 const DEFAULT_SETTINGS = {
   categories: ['Tops', 'Sweaters', 'Bottoms', 'Dresses', 'Outerwear', 'Suits & Blazers',
@@ -19,7 +24,8 @@ const state = {
   config: readJSON(CFG_KEY, null),
   items: readJSON(ITEMS_KEY, []),
   settings: readJSON(SETTINGS_KEY, DEFAULT_SETTINGS),
-  photo: null, // { tile, original } as {mime, base64}
+  photo: null, // { tile, original, cutTile, plainTile, mode } as {mime, base64}
+  options: readJSON(OPTS_KEY, { cutout: true }),
   syncing: false,
 };
 
@@ -73,42 +79,102 @@ async function api(action, body = {}) {
 
 // ---------- images ----------
 
-function loadImage(file) {
+function loadImage(blob) {
   return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
+    const url = URL.createObjectURL(blob);
     const img = new Image();
     img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-    img.onerror = reject;
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that photo.')); };
     img.src = url;
   });
 }
 
-function toJpeg(img, maxSide, quality = 0.85) {
-  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+const sizeOf = (src) => ({ w: src.naturalWidth || src.videoWidth || src.width, h: src.naturalHeight || src.videoHeight || src.height });
+
+// Draw any image, video frame or canvas onto a canvas no larger than maxSide.
+function toCanvas(src, maxSide) {
+  const { w, h } = sizeOf(src);
+  const scale = Math.min(1, maxSide / Math.max(w, h));
   const c = document.createElement('canvas');
-  c.width = Math.round(img.naturalWidth * scale);
-  c.height = Math.round(img.naturalHeight * scale);
+  c.width = Math.round(w * scale);
+  c.height = Math.round(h * scale);
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(img, 0, 0, c.width, c.height);
-  const dataUrl = c.toDataURL('image/jpeg', quality);
-  return { mime: 'image/jpeg', base64: dataUrl.split(',')[1] };
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  return c;
 }
 
-// Phase 0: tile is a centered square crop on white.
-// Phase 1 replaces this with on-device background removal + auto-trim.
-function toTile(img, side = 800) {
+const encode = (canvas, quality = 0.85) =>
+  ({ mime: 'image/jpeg', base64: canvas.toDataURL('image/jpeg', quality).split(',')[1] });
+
+// Center a region of src on a white square with 6% padding.
+function toTile(src, box, side = 800) {
+  const { w, h } = sizeOf(src);
+  box = box || { x: 0, y: 0, w, h };
   const c = document.createElement('canvas');
   c.width = c.height = side;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, side, side);
   const pad = side * 0.06;
-  const scale = Math.min((side - 2 * pad) / img.naturalWidth, (side - 2 * pad) / img.naturalHeight);
-  const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
-  ctx.drawImage(img, (side - w) / 2, (side - h) / 2, w, h);
-  return { mime: 'image/jpeg', base64: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+  const scale = Math.min((side - 2 * pad) / box.w, (side - 2 * pad) / box.h);
+  const dw = box.w * scale, dh = box.h * scale;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, box.x, box.y, box.w, box.h, (side - dw) / 2, (side - dh) / 2, dw, dh);
+  return encode(c);
+}
+
+// ---------- background cut-out (runs on the phone) ----------
+
+let bgLibPromise = null;
+function loadBgLib() {
+  if (!bgLibPromise) {
+    bgLibPromise = (window.__bgLibOverride ? Promise.resolve(window.__bgLibOverride) : import(BG_LIB))
+      .catch((e) => { bgLibPromise = null; throw e; });
+  }
+  return bgLibPromise;
+}
+
+function progressHandler(onStatus) {
+  return (key, current, total) => {
+    if (String(key).startsWith('fetch') && total) {
+      onStatus(`Downloading cut-out tool… ${Math.round((current / total) * 100)}%`);
+    } else {
+      onStatus('Removing background…');
+    }
+  };
+}
+
+// Returns { canvas, box } where box is the trimmed area around the item.
+async function cutOut(canvas, onStatus) {
+  onStatus('Loading cut-out tool…');
+  const lib = await loadBgLib();
+  const remove = lib.removeBackground || lib.default;
+  const small = toCanvas(canvas, 1024);
+  const input = await new Promise((r) => small.toBlob(r, 'image/jpeg', 0.92));
+  const out = await remove(input, { ...BG_CONFIG, progress: progressHandler(onStatus) });
+  const img = await loadImage(out);
+
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const ctx = c.getContext('2d');
+  ctx.drawImage(img, 0, 0);
+  const { data, width, height } = ctx.getImageData(0, 0, c.width, c.height);
+  let minX = width, minY = height, maxX = -1, maxY = -1, solid = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (data[(y * width + x) * 4 + 3] > 24) {
+        solid++;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+  }
+  const coverage = solid / (width * height);
+  if (maxX < 0 || coverage < 0.02) throw new Error('Could not find the item in the photo.');
+  if (coverage > 0.97) throw new Error('Could not separate the item from the background.');
+  return { canvas: c, box: { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } };
 }
 
 const dataUrl = (img) => `data:${img.mime};base64,${img.base64}`;
@@ -213,39 +279,185 @@ function fillPickers() {
   color.innerHTML = '<option value=""></option>' + state.settings.colors.map(c => `<option>${esc(c)}</option>`).join('');
   if (prevCat) cat.value = prevCat;
   if (prevColor) color.value = prevColor;
+  fillBrandSize();
 }
 
-$('#photo-input').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  $('#photo-hint').textContent = 'Processing…';
+// ---------- photo flow ----------
+
+function setBusy(text) {
+  $('#photo-busy').hidden = !text;
+  if (text) $('#photo-busy-text').textContent = text;
+}
+
+function showPhoto() {
+  const p = state.photo;
+  $('#photo-preview').hidden = !p;
+  $('#photo-hint').hidden = !!p;
+  $('#photo-actions').hidden = !!p;
+  $('#photo-review').hidden = !p;
+  if (!p) return;
+  p.tile = p.mode === 'cut' ? p.cutTile : p.plainTile;
+  $('#photo-preview').src = dataUrl(p.tile);
+  document.querySelectorAll('#photo-review .seg button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.mode === p.mode);
+    b.disabled = b.dataset.mode === 'cut' && !p.cutTile;
+  });
+}
+
+function resetPhoto() {
+  state.photo = null;
+  $('#photo-hint').textContent = 'Take a photo of the item laid flat on a plain surface.';
+  setBusy(null);
+  showPhoto();
+}
+
+async function processPhoto(src) {
+  const full = toCanvas(src, 1600);
+  const photo = { original: encode(full), plainTile: toTile(full), cutTile: null, mode: 'plain' };
+  state.photo = photo;
+  showPhoto();
+  if (!state.options.cutout) return;
   try {
-    const img = await loadImage(file);
-    state.photo = { tile: toTile(img), original: toJpeg(img, 1600) };
-    $('#photo-preview').src = dataUrl(state.photo.tile);
-    $('#photo-preview').hidden = false;
-    $('#photo-hint').hidden = true;
-  } catch {
-    $('#photo-hint').textContent = 'Could not read that photo. Try again.';
+    const { canvas, box } = await cutOut(full, setBusy);
+    if (state.photo !== photo) return; // user moved on
+    photo.cutTile = toTile(canvas, box);
+    photo.mode = 'cut';
+  } catch (e) {
+    console.warn('Cut-out failed', e);
+    toast(e.message && e.message.startsWith('Could not') ? e.message + ' Using the original.' : 'Background removal is not available right now. Using the original.');
+  } finally {
+    setBusy(null);
+    if (state.photo === photo) showPhoto();
   }
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  setBusy('Reading photo…');
+  try {
+    await processPhoto(await loadImage(file));
+  } catch (e) {
+    setBusy(null);
+    toast('Could not read that photo. Try again.');
+  }
+}
+
+$('#camera-input').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+$('#library-input').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+$('#btn-library').addEventListener('click', () => $('#library-input').click());
+$('#btn-camera').addEventListener('click', openCamera);
+$('#btn-retake').addEventListener('click', () => { resetPhoto(); openCamera(); });
+document.querySelectorAll('#photo-review .seg button').forEach((b) => b.addEventListener('click', () => {
+  if (!state.photo || b.disabled) return;
+  state.photo.mode = b.dataset.mode;
+  showPhoto();
+}));
+
+// Live camera with the outline guide. Falls back to the system camera.
+let camStream = null;
+async function openCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return $('#camera-input').click();
+  try {
+    camStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1920 } },
+    });
+  } catch (e) {
+    return $('#camera-input').click();
+  }
+  const v = $('#cam-video');
+  v.srcObject = camStream;
+  $('#camera').hidden = false;
+  try { await v.play(); } catch {}
+}
+function closeCamera() {
+  if (camStream) camStream.getTracks().forEach((t) => t.stop());
+  camStream = null;
+  $('#cam-video').srcObject = null;
+  $('#camera').hidden = true;
+}
+$('#cam-cancel').addEventListener('click', closeCamera);
+$('#cam-library').addEventListener('click', () => { closeCamera(); $('#library-input').click(); });
+$('#cam-shutter').addEventListener('click', async () => {
+  const v = $('#cam-video');
+  if (!v.videoWidth) return;
+  const frame = toCanvas(v, 4000);
+  closeCamera();
+  await processPhoto(frame);
 });
+
+// ---------- brand + size pickers ----------
+
+function uniqueSorted(values) {
+  const seen = new Map();
+  values.forEach((v) => {
+    const t = String(v ?? '').trim();
+    if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t);
+  });
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+async function knownValues(field) {
+  const queued = await db.all('queue').catch(() => []);
+  return [...state.items.map((i) => i[field]), ...queued.map((q) => q.item[field])];
+}
+
+function fillPick(select, options, newLabel) {
+  const prev = select.value;
+  select.innerHTML = '<option value=""></option>'
+    + options.map((o) => `<option>${esc(o)}</option>`).join('')
+    + `<option value="${NEW}">${esc(newLabel)}</option>`;
+  if (prev && [...select.options].some((o) => o.value === prev)) select.value = prev;
+}
+
+async function fillBrandSize() {
+  const form = $('#add-form');
+  fillPick(form.brand_pick, uniqueSorted(await knownValues('brand')), '+ Add new brand…');
+  const custom = uniqueSorted(await knownValues('size')).filter((s) => !SIZES.includes(s.toUpperCase()));
+  fillPick(form.size_pick, [...SIZES, ...custom], 'Other size…');
+}
+
+function wireNewEntry(pick, entry) {
+  pick.addEventListener('change', () => {
+    const on = pick.value === NEW;
+    entry.hidden = !on;
+    entry.required = on;
+    if (on) entry.focus(); else entry.value = '';
+  });
+}
+wireNewEntry($('#add-form').brand_pick, $('#add-form').brand_new);
+wireNewEntry($('#add-form').size_pick, $('#add-form').size_new);
+
+// Use the existing spelling when a "new" value matches one already saved.
+async function resolvePick(pick, entry, field) {
+  if (pick !== NEW) return pick;
+  const typed = String(entry || '').trim();
+  const match = (await knownValues(field)).find((v) => String(v ?? '').trim().toLowerCase() === typed.toLowerCase());
+  return match ? String(match).trim() : typed;
+}
 
 $('#add-form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const fields = Object.fromEntries(new FormData(e.target).entries());
-  if (fields.price_paid) fields.price_paid = Number(String(fields.price_paid).replace(/[^0-9.]/g, '')) || '';
+  if ($('#photo-busy').hidden === false) return toast('Still working on the photo…');
+  const f = Object.fromEntries(new FormData(e.target).entries());
+  const sizeTyped = f.size_pick === NEW ? String(f.size_new).trim() : '';
+  const fields = {
+    category: f.category,
+    brand: await resolvePick(f.brand_pick, f.brand_new, 'brand'),
+    color_primary: f.color_primary,
+    size: SIZES.includes(sizeTyped.toUpperCase()) ? sizeTyped.toUpperCase() : await resolvePick(f.size_pick, f.size_new, 'size'),
+    price_paid: f.price_paid ? (Number(String(f.price_paid).replace(/[^0-9.]/g, '')) || '') : '',
+    notes: f.notes,
+  };
   const item = { item_id: crypto.randomUUID(), ...fields };
   await db.put('queue', { item, tile: state.photo?.tile || null, original: state.photo?.original || null });
 
   // reset form, keep the category for fast entry of similar items
-  const keepCat = fields.category;
   e.target.reset();
-  $('#add-form [name=category]').value = keepCat;
-  state.photo = null;
-  $('#photo-preview').hidden = true;
-  $('#photo-hint').hidden = false;
-  $('#photo-hint').textContent = 'Tap to take a photo';
-  $('#photo-input').value = '';
+  e.target.category.value = fields.category;
+  ['brand_new', 'size_new'].forEach((n) => { e.target[n].hidden = true; e.target[n].required = false; });
+  resetPhoto();
+  fillBrandSize();
 
   toast('Saved. Uploading in the background.');
   show('board');
@@ -268,6 +480,27 @@ $('#settings-form').addEventListener('submit', async (e) => {
     flushQueue();
   } catch (err) {
     status.textContent = 'Could not connect: ' + err.message;
+  }
+});
+
+$('#opt-cutout').checked = state.options.cutout !== false;
+$('#opt-cutout').addEventListener('change', (e) => {
+  state.options.cutout = e.target.checked;
+  writeJSON(OPTS_KEY, state.options);
+});
+$('#btn-preload').addEventListener('click', async () => {
+  const status = $('#preload-status');
+  const btn = $('#btn-preload');
+  btn.disabled = true;
+  status.textContent = 'Downloading…';
+  try {
+    const lib = await loadBgLib();
+    await lib.preload({ ...BG_CONFIG, progress: progressHandler((t) => { status.textContent = t; }) });
+    status.textContent = 'Cut-out tool is ready on this phone.';
+  } catch (e) {
+    status.textContent = 'Download failed. Check your connection and try again.';
+  } finally {
+    btn.disabled = false;
   }
 });
 
