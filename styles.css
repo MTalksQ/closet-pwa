@@ -81,3 +81,23 @@ button.link { border: 0; background: none; color: var(--ink); text-decoration: u
 .cam-controls { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-around; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); }
 .cam-controls button { background: none; border: 0; color: #fff; font-size: 16px; width: 80px; }
 .cam-controls .shutter { width: 72px; height: 72px; border-radius: 50%; background: #fff; border: 5px solid rgba(255,255,255,.45); background-clip: padding-box; }
+
+/* Full item form */
+.opt { color: var(--quiet); font-size: 12px; }
+details { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 4px 0 14px; padding: 4px 0; }
+summary { font-size: 15px; font-weight: 600; padding: 10px 0; cursor: pointer; }
+details[open] summary { margin-bottom: 8px; }
+.field { margin-bottom: 12px; }
+.field-label { display: block; font-size: 13px; color: var(--quiet); margin-bottom: 6px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chips button { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 18px; padding: 8px 14px; font-size: 14px; }
+.chips button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+button.link.center { display: block; margin: 10px auto 0; }
+
+/* Board filters */
+.filters { display: flex; gap: 8px; margin-bottom: 14px; }
+.filters button { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 18px; padding: 7px 14px; font-size: 13px; }
+.filters button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.filters span { opacity: .6; }
+.tile { position: relative; }
+.tile .dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #ff9500; }

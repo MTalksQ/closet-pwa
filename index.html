@@ -21,13 +21,17 @@
   <main>
     <!-- Board -->
     <section id="view-board" class="view">
+      <div class="filters">
+        <button type="button" data-filter="all" class="on">All <span id="count-all"></span></button>
+        <button type="button" data-filter="needs">Needs details <span id="count-needs"></span></button>
+      </div>
       <p id="board-empty" class="empty" hidden>No items yet. Tap + to add your first piece.</p>
       <div id="board" class="board"></div>
     </section>
 
     <!-- Add item -->
     <section id="view-add" class="view" hidden>
-      <h2>Add item</h2>
+      <h2 id="add-title">Add item</h2>
       <div class="photo-box">
         <img id="photo-preview" alt="" hidden>
         <p id="photo-hint">Take a photo of the item laid flat on a plain surface.</p>
@@ -51,20 +55,48 @@
         <label>Category
           <select name="category" required></select>
         </label>
-        <label>Brand
-          <select name="brand_pick"></select>
+        <label>Type <span class="opt">(for example T-shirt, Jeans, Boots)</span>
+          <input name="subcategory" list="subcat-list" autocomplete="off">
+          <datalist id="subcat-list"></datalist>
         </label>
+        <label>Brand <select name="brand_pick"></select></label>
         <input name="brand_new" class="new-entry" placeholder="New brand name" autocomplete="off" hidden>
-        <label>Color
-          <select name="color_primary"><option value=""></option></select>
-        </label>
-        <label>Size
-          <select name="size_pick"></select>
-        </label>
+        <label>Color <select name="color_primary"><option value=""></option></select></label>
+        <label>Size <select name="size_pick"></select></label>
         <input name="size_new" class="new-entry" placeholder="Size (for example 32x30, 9.5, OS)" autocomplete="off" hidden>
-        <label>Price paid <input name="price_paid" inputmode="decimal"></label>
+        <label>Price paid <input name="price_paid" inputmode="decimal" placeholder="$"></label>
+
+        <details id="more-details">
+          <summary>More details</summary>
+          <label>Second color <select name="color_secondary"><option value=""></option></select></label>
+          <label>Material <select name="material_pick"></select></label>
+          <input name="material_new" class="new-entry" placeholder="Material" autocomplete="off" hidden>
+          <label>Pattern <select name="pattern_pick"></select></label>
+          <input name="pattern_new" class="new-entry" placeholder="Pattern" autocomplete="off" hidden>
+          <div class="field">
+            <span class="field-label">Season</span>
+            <div id="season-chips" class="chips">
+              <button type="button" data-season="Spring">Spring</button>
+              <button type="button" data-season="Summer">Summer</button>
+              <button type="button" data-season="Fall">Fall</button>
+              <button type="button" data-season="Winter">Winter</button>
+            </div>
+          </div>
+          <label>Condition
+            <select name="condition">
+              <option value=""></option>
+              <option>New with tags</option><option>Like new</option><option>Good</option><option>Fair</option><option>Worn out</option>
+            </select>
+          </label>
+          <label>Store <select name="store_pick"></select></label>
+          <input name="store_new" class="new-entry" placeholder="Store name" autocomplete="off" hidden>
+          <label>Purchase date <input name="purchase_date" type="date"></label>
+          <label>Barcode <input name="barcode" inputmode="numeric" autocomplete="off"></label>
+        </details>
+
         <label>Notes <textarea name="notes" rows="2"></textarea></label>
-        <button type="submit" class="primary">Save item</button>
+        <button type="submit" class="primary" id="btn-save">Save item</button>
+        <button type="button" class="link center" id="btn-cancel-edit" hidden>Cancel</button>
       </form>
     </section>
 

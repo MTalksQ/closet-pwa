@@ -1,4 +1,4 @@
-/* Digital Closet — Phase 1 (step 1: background cut-out, brand + size pickers)
+/* Digital Closet — Phase 1 (cut-out, pickers, full details, edit, Needs details filter)
  * Talks to the Apps Script web app. Saves locally first, uploads in the
  * background, and caches thumbnails on the phone.
  */
@@ -10,6 +10,18 @@ const ITEMS_KEY = 'closet.items';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
+const MATERIALS = ['Cotton', 'Wool', 'Cashmere', 'Linen', 'Silk', 'Denim', 'Leather', 'Suede', 'Polyester', 'Nylon', 'Blend'];
+const PATTERNS = ['Solid', 'Striped', 'Plaid', 'Check', 'Floral', 'Graphic', 'Print', 'Camo'];
+// Pick-list fields: a dropdown of known values plus an "add new" entry.
+const PICKS = {
+  brand:    { base: [], newLabel: '+ Add new brand…' },
+  size:     { base: SIZES, newLabel: 'Other size…', upper: true },
+  material: { base: MATERIALS, newLabel: 'Other material…' },
+  pattern:  { base: PATTERNS, newLabel: 'Other pattern…' },
+  store:    { base: [], newLabel: '+ Add new store…' },
+};
+// An item "needs details" until it has a photo, brand, color and size.
+const needsDetails = (it) => !it.tile_file_id && !it._localTile || !it.brand || !it.color_primary || !it.size;
 const NEW = '__new__';
 const BG_LIB = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm';
 const BG_CONFIG = { model: 'isnet_quint8', output: { format: 'image/png' } };
@@ -27,6 +39,8 @@ const state = {
   photo: null, // { tile, original, cutTile, plainTile, mode } as {mime, base64}
   options: readJSON(OPTS_KEY, { cutout: true }),
   syncing: false,
+  filter: 'all',
+  editing: null, // item being edited, or null when adding
 };
 
 function readJSON(key, fallback) {
@@ -199,13 +213,19 @@ async function renderBoard() {
     ...state.items,
     ...queued.map(q => ({ ...q.item, _localTile: q.tile, _pending: true })),
   ];
-  $('#board-empty').hidden = all.length > 0;
+  const needs = all.filter(needsDetails);
+  $('#count-all').textContent = all.length || '';
+  $('#count-needs').textContent = needs.length || '';
+  const shown = state.filter === 'needs' ? needs : all;
+  $('#board-empty').textContent = state.filter === 'needs'
+    ? 'Nothing needs details. Nice.' : 'No items yet. Tap + to add your first piece.';
+  $('#board-empty').hidden = shown.length > 0;
 
   const cats = [...state.settings.categories];
   all.forEach(it => { if (it.category && !cats.includes(it.category)) cats.push(it.category); });
 
   for (const cat of cats) {
-    const list = all.filter(it => it.category === cat);
+    const list = shown.filter(it => it.category === cat);
     if (!list.length) continue;
     const col = document.createElement('div');
     col.className = 'col';
@@ -214,10 +234,12 @@ async function renderBoard() {
       const tile = document.createElement('button');
       tile.className = 'tile' + (it._pending ? ' pending' : '');
       tile.setAttribute('aria-label', [it.color_primary, it.brand, it.category].filter(Boolean).join(' '));
-      tile.onclick = () => toast([it.brand, it.color_primary, it.size].filter(Boolean).join(' · ') || it.category);
+      tile.onclick = () => it._pending ? toast('Still uploading. You can edit it in a moment.') : openEdit(it);
       col.appendChild(tile);
+      const dot = needsDetails(it) ? '<i class="dot" title="Needs details"></i>' : '';
+      tile.innerHTML = dot;
       tileSrc(it).then(src => {
-        if (src) tile.innerHTML = `<img src="${src}" alt="">`;
+        if (src) tile.innerHTML = `<img src="${src}" alt="">${dot}`;
       }).catch(() => {});
     }
     board.appendChild(col);
@@ -273,13 +295,16 @@ async function flushQueue() {
 
 function fillPickers() {
   const cat = $('#add-form [name=category]');
-  const color = $('#add-form [name=color_primary]');
-  const prevCat = cat.value, prevColor = color.value;
+  const prevCat = cat.value;
   cat.innerHTML = state.settings.categories.map(c => `<option>${esc(c)}</option>`).join('');
-  color.innerHTML = '<option value=""></option>' + state.settings.colors.map(c => `<option>${esc(c)}</option>`).join('');
   if (prevCat) cat.value = prevCat;
-  if (prevColor) color.value = prevColor;
-  fillBrandSize();
+  ['color_primary', 'color_secondary'].forEach((n) => {
+    const sel = $('#add-form').elements[n];
+    const prev = sel.value;
+    sel.innerHTML = '<option value=""></option>' + state.settings.colors.map(c => `<option>${esc(c)}</option>`).join('');
+    if (prev) sel.value = prev;
+  });
+  fillPicks();
 }
 
 // ---------- photo flow ----------
@@ -410,12 +435,28 @@ function fillPick(select, options, newLabel) {
   if (prev && [...select.options].some((o) => o.value === prev)) select.value = prev;
 }
 
-async function fillBrandSize() {
-  const form = $('#add-form');
-  fillPick(form.brand_pick, uniqueSorted(await knownValues('brand')), '+ Add new brand…');
-  const custom = uniqueSorted(await knownValues('size')).filter((s) => !SIZES.includes(s.toUpperCase()));
-  fillPick(form.size_pick, [...SIZES, ...custom], 'Other size…');
+async function pickOptions(field) {
+  const cfg = PICKS[field];
+  const known = uniqueSorted(await knownValues(field));
+  const inBase = (v) => cfg.base.some((b) => b.toLowerCase() === v.toLowerCase());
+  return [...cfg.base, ...known.filter((v) => !inBase(v))];
 }
+
+async function fillPicks() {
+  const form = $('#add-form');
+  for (const field of Object.keys(PICKS)) {
+    fillPick(form.elements[field + '_pick'], await pickOptions(field), PICKS[field].newLabel);
+  }
+  fillSubcats();
+}
+
+async function fillSubcats() {
+  const cat = $('#add-form').category.value;
+  const all = [...state.items, ...(await db.all('queue').catch(() => [])).map((q) => q.item)];
+  $('#subcat-list').innerHTML = uniqueSorted(all.filter((i) => i.category === cat).map((i) => i.subcategory))
+    .map((v) => `<option value="${esc(v)}">`).join('');
+}
+$('#add-form').category.addEventListener('change', fillSubcats);
 
 function wireNewEntry(pick, entry) {
   pick.addEventListener('change', () => {
@@ -425,40 +466,138 @@ function wireNewEntry(pick, entry) {
     if (on) entry.focus(); else entry.value = '';
   });
 }
-wireNewEntry($('#add-form').brand_pick, $('#add-form').brand_new);
-wireNewEntry($('#add-form').size_pick, $('#add-form').size_new);
+Object.keys(PICKS).forEach((f) => wireNewEntry($('#add-form').elements[f + '_pick'], $('#add-form').elements[f + '_new']));
 
 // Use the existing spelling when a "new" value matches one already saved.
-async function resolvePick(pick, entry, field) {
-  if (pick !== NEW) return pick;
-  const typed = String(entry || '').trim();
-  const match = (await knownValues(field)).find((v) => String(v ?? '').trim().toLowerCase() === typed.toLowerCase());
-  return match ? String(match).trim() : typed;
+async function resolvePick(field, f) {
+  const pick = f[field + '_pick'];
+  if (pick !== NEW) return pick || '';
+  const typed = String(f[field + '_new'] || '').trim();
+  const options = await pickOptions(field);
+  const match = options.find((v) => v.toLowerCase() === typed.toLowerCase());
+  return match || typed;
 }
+
+// Season chips
+document.querySelectorAll('#season-chips button').forEach((b) =>
+  b.addEventListener('click', () => b.classList.toggle('on')));
+const getSeasons = () => [...document.querySelectorAll('#season-chips button.on')].map((b) => b.dataset.season).join(', ');
+const setSeasons = (v) => {
+  const on = String(v || '').split(',').map((x) => x.trim().toLowerCase());
+  document.querySelectorAll('#season-chips button').forEach((b) => b.classList.toggle('on', on.includes(b.dataset.season.toLowerCase())));
+};
+
+async function readForm(form) {
+  const f = Object.fromEntries(new FormData(form).entries());
+  const out = {
+    category: f.category,
+    subcategory: String(f.subcategory || '').trim(),
+    color_primary: f.color_primary || '',
+    color_secondary: f.color_secondary || '',
+    price_paid: f.price_paid ? (Number(String(f.price_paid).replace(/[^0-9.]/g, '')) || '') : '',
+    season: getSeasons(),
+    condition: f.condition || '',
+    purchase_date: f.purchase_date || '',
+    barcode: String(f.barcode || '').trim(),
+    notes: f.notes || '',
+  };
+  for (const field of Object.keys(PICKS)) out[field] = await resolvePick(field, f);
+  return out;
+}
+
+function resetForm() {
+  const form = $('#add-form');
+  const keepCat = form.category.value;
+  form.reset();
+  if (!state.editing) form.category.value = keepCat;
+  Object.keys(PICKS).forEach((f) => { const n = form.elements[f + '_new']; n.hidden = true; n.required = false; });
+  setSeasons('');
+  $('#more-details').open = false;
+}
+
+const dateOnly = (v) => {
+  const s = String(v || '');
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const d = new Date(s);
+    return s.length > 10 && !isNaN(d) ? d.toLocaleDateString('en-CA') : s.slice(0, 10);
+  }
+  return '';
+};
+
+async function openEdit(item) {
+  state.editing = item;
+  resetForm();
+  await fillPicks();
+  const form = $('#add-form');
+  form.category.value = item.category;
+  await fillSubcats();
+  ['subcategory', 'color_primary', 'color_secondary', 'condition', 'barcode', 'notes'].forEach((k) => {
+    form.elements[k].value = item[k] ?? '';
+  });
+  form.price_paid.value = item.price_paid === '' || item.price_paid == null ? '' : item.price_paid;
+  form.purchase_date.value = dateOnly(item.purchase_date);
+  setSeasons(item.season);
+  for (const field of Object.keys(PICKS)) {
+    const sel = form.elements[field + '_pick'];
+    const v = String(item[field] ?? '').trim();
+    sel.value = [...sel.options].some((o) => o.value === v) ? v : '';
+  }
+  $('#more-details').open = ['color_secondary', 'material', 'pattern', 'season', 'condition', 'store', 'purchase_date', 'barcode']
+    .some((k) => String(item[k] ?? '').trim());
+
+  $('#add-title').textContent = 'Edit item';
+  $('#btn-save').textContent = 'Save changes';
+  $('#btn-cancel-edit').hidden = false;
+  $('#photo-actions').hidden = true;
+  $('#photo-review').hidden = true;
+  $('#photo-hint').hidden = !!item.tile_file_id;
+  $('#photo-hint').textContent = 'No photo for this item.';
+  $('#photo-preview').hidden = true;
+  tileSrc(item).then((src) => { if (src && state.editing === item) { $('#photo-preview').src = src; $('#photo-preview').hidden = false; } });
+  show('add', true);
+}
+
+function leaveEdit() {
+  state.editing = null;
+  $('#add-title').textContent = 'Add item';
+  $('#btn-save').textContent = 'Save item';
+  $('#btn-cancel-edit').hidden = true;
+  resetForm();
+  resetPhoto();
+}
+$('#btn-cancel-edit').addEventListener('click', () => { leaveEdit(); show('board'); });
 
 $('#add-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   if ($('#photo-busy').hidden === false) return toast('Still working on the photo…');
-  const f = Object.fromEntries(new FormData(e.target).entries());
-  const sizeTyped = f.size_pick === NEW ? String(f.size_new).trim() : '';
-  const fields = {
-    category: f.category,
-    brand: await resolvePick(f.brand_pick, f.brand_new, 'brand'),
-    color_primary: f.color_primary,
-    size: SIZES.includes(sizeTyped.toUpperCase()) ? sizeTyped.toUpperCase() : await resolvePick(f.size_pick, f.size_new, 'size'),
-    price_paid: f.price_paid ? (Number(String(f.price_paid).replace(/[^0-9.]/g, '')) || '') : '',
-    notes: f.notes,
-  };
+  const fields = await readForm(e.target);
+  if (fields.size && SIZES.includes(fields.size.toUpperCase())) fields.size = fields.size.toUpperCase();
+
+  if (state.editing) {
+    const btn = $('#btn-save');
+    btn.disabled = true;
+    try {
+      const { item } = await api('update', { item: { item_id: state.editing.item_id, ...fields } });
+      state.items = state.items.map((it) => it.item_id === item.item_id ? item : it);
+      writeJSON(ITEMS_KEY, state.items);
+      leaveEdit();
+      fillPicks();
+      toast('Changes saved.');
+      show('board');
+      renderBoard();
+    } catch (err) {
+      toast(navigator.onLine ? 'Could not save: ' + err.message : 'You are offline. Edits need a connection.');
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+
   const item = { item_id: crypto.randomUUID(), ...fields };
   await db.put('queue', { item, tile: state.photo?.tile || null, original: state.photo?.original || null });
-
-  // reset form, keep the category for fast entry of similar items
-  e.target.reset();
-  e.target.category.value = fields.category;
-  ['brand_new', 'size_new'].forEach((n) => { e.target[n].hidden = true; e.target[n].required = false; });
+  resetForm();
   resetPhoto();
-  fillBrandSize();
-
+  fillPicks();
   toast('Saved. Uploading in the background.');
   show('board');
   flushQueue();
@@ -506,12 +645,18 @@ $('#btn-preload').addEventListener('click', async () => {
 
 // ---------- navigation + toast ----------
 
-function show(view) {
+function show(view, keepEdit) {
+  if (!keepEdit && state.editing) leaveEdit();
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-' + view; });
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+document.querySelectorAll('.filters button').forEach((b) => b.addEventListener('click', () => {
+  state.filter = b.dataset.filter;
+  document.querySelectorAll('.filters button').forEach((x) => x.classList.toggle('on', x === b));
+  renderBoard();
+}));
 
 let toastTimer;
 function toast(msg) {
