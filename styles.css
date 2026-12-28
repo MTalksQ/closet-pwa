@@ -188,3 +188,38 @@ button.secondary.small { width: auto; padding: 8px 14px; font-size: 14px; }
 .cat-section h3 span { color: var(--quiet); font-weight: 400; }
 .cat-grid { display: grid; grid-template-columns: repeat(auto-fill, 104px); justify-content: space-between; row-gap: 8px; }
 .cat-grid .tile { margin-bottom: 0; }
+.spaced-btn { margin-top: 22px; }
+button.danger { margin-top: 10px; }
+
+/* Plan: Today / Outfits / Trips, Insights / Wishlist */
+.seg.wide { display: flex; width: 100%; margin-bottom: 16px; }
+.seg.wide button { flex: 1; }
+.weather { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; margin-bottom: 12px; }
+.weather b { font-size: 20px; font-weight: 600; }
+.weather .note { margin: 0; }
+.suggest { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 14px; }
+.suggest h3 { margin: 0 0 4px; font-size: 16px; }
+.suggest .why { font-size: 12px; color: var(--quiet); margin-bottom: 10px; }
+.suggest .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.suggest .mini { flex-basis: 76px; width: 76px; height: 76px; }
+.suggest .actions { display: flex; gap: 8px; }
+.suggest .actions button { flex: 1; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.check-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid #f2f2f7; font-size: 14px; }
+.check-row input { width: 22px; height: 22px; margin: 0; flex: 0 0 22px; }
+.check-row .mini { flex-basis: 44px; width: 44px; height: 44px; }
+.check-row .grow { flex: 1; }
+.check-row.done .grow { color: var(--quiet); text-decoration: line-through; }
+.check-row .x { border: 0; background: none; color: var(--quiet); font-size: 18px; padding: 4px 8px; }
+.cat-label { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--quiet); margin: 12px 0 2px; }
+.trip-card, .wish-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin: 12px 0; }
+.trip-card h3, .wish-card h3 { margin: 0 0 2px; font-size: 16px; }
+.trip-card .meta, .wish-card .meta { font-size: 12px; color: var(--quiet); margin-bottom: 8px; }
+.progress { height: 6px; background: #f2f2f7; border-radius: 3px; overflow: hidden; margin: 6px 0 10px; }
+.progress i { display: block; height: 100%; background: var(--ink); }
+.wish-card .actions, .trip-card .actions { display: flex; gap: 8px; }
+.wish-card .actions button, .wish-card .actions a, .trip-card .actions button { flex: 1; text-align: center; text-decoration: none; }
+a.secondary { display: inline-block; padding: 8px 14px; font-size: 14px; font-weight: 600; border: 1px solid var(--ink); border-radius: 10px; color: var(--ink); background: #fff; }
+.gap-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f2f2f7; font-size: 14px; }
+.ins-select { width: auto; margin: 0 0 8px; padding: 6px 8px; font-size: 13px; }
+.small-primary { width: auto; flex: 1; padding: 8px 14px; font-size: 14px; border-radius: 10px; }

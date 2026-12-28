@@ -114,6 +114,7 @@
         <label>Notes <textarea name="notes" rows="2"></textarea></label>
         <button type="submit" class="primary" id="btn-save">Save item</button>
         <button type="button" class="link center" id="btn-cancel-edit" hidden>Cancel</button>
+        <button type="button" class="secondary spaced-btn" id="btn-duplicate" hidden>Duplicate item</button>
         <button type="button" class="danger" id="btn-remove" hidden>Remove from closet…</button>
       </form>
     </section>
@@ -121,12 +122,56 @@
     <!-- Settings -->
     <!-- Outfits -->
     <section id="view-outfits" class="view" hidden>
-      <div class="row-head">
-        <h2>Outfits</h2>
-        <button type="button" id="btn-new-outfit" class="secondary small">New outfit</button>
+      <div class="seg wide" id="plan-seg" role="tablist">
+        <button type="button" data-pane="today" class="on">Today</button>
+        <button type="button" data-pane="outfits">Outfits</button>
+        <button type="button" data-pane="trips">Trips</button>
       </div>
-      <p id="outfits-empty" class="empty">No outfits yet. Tap New outfit and pick two or more pieces.</p>
-      <div id="outfit-list"></div>
+
+      <div data-pane-box="today">
+        <div id="weather" class="weather"></div>
+        <div id="today"></div>
+      </div>
+
+      <div data-pane-box="outfits" hidden>
+        <div class="row-head">
+          <h2>Outfits</h2>
+          <button type="button" id="btn-new-outfit" class="secondary small">New outfit</button>
+        </div>
+        <p id="outfits-empty" class="empty">No outfits yet. Tap New outfit and pick two or more pieces.</p>
+        <div id="outfit-list"></div>
+      </div>
+
+      <div data-pane-box="trips" hidden>
+        <div class="row-head">
+          <h2>Trips</h2>
+          <button type="button" id="btn-new-trip" class="secondary small">New trip</button>
+        </div>
+        <p id="trips-empty" class="empty">No trips yet. Make a packing list for your next one.</p>
+        <div id="trip-list"></div>
+      </div>
+    </section>
+
+    <!-- Trip editor -->
+    <section id="view-trip" class="view" hidden>
+      <h2 id="trip-title">New trip</h2>
+      <form id="trip-form">
+        <label>Trip name <input name="name" placeholder="for example Montreal weekend" autocomplete="off" required></label>
+        <div class="two">
+          <label>Leaving <input name="start_date" type="date"></label>
+          <label>Back <input name="end_date" type="date"></label>
+        </div>
+        <p id="trip-hint" class="note"></p>
+        <label>Add a saved outfit <select id="trip-add-outfit"></select></label>
+        <h3 class="pick-head">Packing list <span id="trip-count" class="opt"></span></h3>
+        <div id="trip-checklist"></div>
+        <h3 class="pick-head">Add pieces</h3>
+        <div id="trip-picker" class="board picker"></div>
+        <label class="spaced">Notes <textarea name="notes" rows="2" placeholder="Chargers, toiletries…"></textarea></label>
+        <button type="submit" class="primary" id="btn-save-trip">Save trip</button>
+        <button type="button" class="link center" id="btn-cancel-trip">Cancel</button>
+        <button type="button" class="danger" id="btn-archive-trip" hidden>Delete trip</button>
+      </form>
     </section>
 
     <!-- Outfit builder -->
@@ -154,8 +199,23 @@
 
     <!-- Insights -->
     <section id="view-insights" class="view" hidden>
-      <h2>Insights</h2>
-      <div id="insights"></div>
+      <div class="seg wide" id="ins-seg" role="tablist">
+        <button type="button" data-pane="insights" class="on">Insights</button>
+        <button type="button" data-pane="wishlist">Wishlist</button>
+      </div>
+      <div data-pane-box="insights">
+        <div id="insights"></div>
+      </div>
+      <div data-pane-box="wishlist" hidden>
+        <div class="row-head">
+          <h2>Wishlist</h2>
+          <button type="button" id="btn-new-wish" class="secondary small">Add</button>
+        </div>
+        <div id="wish-list"></div>
+        <h3 class="pick-head">Basics you don't have yet</h3>
+        <div id="wish-gaps"></div>
+        <div id="wish-bought"></div>
+      </div>
     </section>
 
     <!-- Import from email -->
@@ -251,6 +311,28 @@
       <button type="submit" class="primary" id="btn-confirm-remove" disabled>Remove item</button>
       <button type="button" class="link center" id="btn-cancel-remove">Cancel</button>
       <p class="status small">The item leaves your board. Its row and photos stay in Google, and the details go to the Removals tab.</p>
+    </form>
+  </div>
+
+  <!-- Wishlist item sheet -->
+  <div id="wish-sheet" class="sheet" hidden>
+    <form id="wish-form" class="sheet-card">
+      <h2 id="wish-title">Add to wishlist</h2>
+      <label>What is it? <input name="name" placeholder="for example Navy wool blazer" autocomplete="off" required></label>
+      <label>Category <select name="category"></select></label>
+      <div class="two">
+        <label>Brand <input name="brand" autocomplete="off"></label>
+        <label>Size <input name="size" autocomplete="off"></label>
+      </div>
+      <div class="two">
+        <label>Color <select name="color"></select></label>
+        <label>Target price <input name="target_price" inputmode="decimal" placeholder="$"></label>
+      </div>
+      <label>Link <input name="link" type="url" placeholder="https://…" autocomplete="off"></label>
+      <label>Notes <input name="notes" autocomplete="off"></label>
+      <button type="submit" class="primary">Save</button>
+      <button type="button" class="link center" id="btn-cancel-wish">Cancel</button>
+      <button type="button" class="danger" id="btn-archive-wish" hidden>Delete from wishlist</button>
     </form>
   </div>
 

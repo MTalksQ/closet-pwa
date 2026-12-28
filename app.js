@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2026-12-27.7';
+const APP_VERSION = '2026-12-27.8';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -41,6 +41,8 @@ const state = {
   items: readJSON(ITEMS_KEY, []),
   wears: readJSON('closet.wears', {}),
   outfits: readJSON('closet.outfits', []),
+  trips: readJSON('closet.trips', []),
+  wishlist: readJSON('closet.wishlist', []),
   section: '',
   boardCat: localStorage.getItem('closet.boardCat') || '',
   settings: readJSON(SETTINGS_KEY, DEFAULT_SETTINGS),
@@ -318,6 +320,10 @@ async function refresh() {
     state.items = list.items;
     state.wears = list.wears || {};
     state.outfits = list.outfits || [];
+    state.trips = list.trips || [];
+    state.wishlist = list.wishlist || [];
+    writeJSON('closet.trips', state.trips);
+    writeJSON('closet.wishlist', state.wishlist);
     writeJSON('closet.wears', state.wears);
     writeJSON('closet.outfits', state.outfits);
     writeJSON(SETTINGS_KEY, state.settings);
@@ -396,6 +402,7 @@ function resetPhoto() {
   $('#photo-hint').textContent = 'Take a photo of the item laid flat on a plain surface.';
   setBusy(null);
   showPhoto();
+  if (state.editing) showEditPhoto(state.editing);
 }
 
 async function processPhoto(src) {
@@ -718,9 +725,7 @@ const dateOnly = (v) => {
   return '';
 };
 
-async function openEdit(item) {
-  state.editing = item;
-  resetForm();
+async function fillFormFrom(item, skip = []) {
   await fillPicks();
   const form = $('#add-form');
   form.category.value = item.category;
@@ -732,28 +737,56 @@ async function openEdit(item) {
   form.purchase_date.value = dateOnly(item.purchase_date);
   setSeasons(item.season);
   setSections(item.sections);
-  showWearPanel(item);
   for (const field of Object.keys(PICKS)) {
     const sel = form.elements[field + '_pick'];
     const v = String(item[field] ?? '').trim();
     sel.value = [...sel.options].some((o) => o.value === v) ? v : '';
   }
+  skip.forEach((k) => { if (form.elements[k]) form.elements[k].value = ''; });
   $('#more-details').open = ['color_secondary', 'material', 'pattern', 'season', 'condition', 'store', 'purchase_date', 'barcode']
-    .some((k) => String(item[k] ?? '').trim());
+    .some((k) => !skip.includes(k) && String(item[k] ?? '').trim());
+}
+
+async function openEdit(item) {
+  state.editing = item;
+  resetForm();
+  resetPhoto();
+  await fillFormFrom(item);
+  showWearPanel(item);
 
   $('#add-title').textContent = 'Edit item';
   $('#btn-save').textContent = 'Save changes';
   $('#btn-cancel-edit').hidden = false;
   $('#btn-remove').hidden = false;
-  $('#photo-actions').hidden = true;
-  $('#photo-review').hidden = true;
+  $('#btn-duplicate').hidden = false;
   $('#btn-scan').hidden = true;
-  $('#photo-hint').hidden = !!item.tile_file_id;
-  $('#photo-hint').textContent = 'No photo for this item.';
-  $('#photo-preview').hidden = true;
-  tileSrc(item).then((src) => { if (src && state.editing === item) { $('#photo-preview').src = src; $('#photo-preview').hidden = false; } });
+  showEditPhoto(item);
   show('add', true);
 }
+
+// In edit mode the photo area shows the current photo, with buttons to replace it.
+function showEditPhoto(item) {
+  $('#photo-review').hidden = true;
+  $('#photo-actions').hidden = false;
+  $('#btn-camera').textContent = item.tile_file_id ? 'Replace photo' : 'Take photo';
+  $('#photo-hint').hidden = !!item.tile_file_id;
+  $('#photo-hint').textContent = 'No photo yet. Add one below.';
+  $('#photo-preview').hidden = true;
+  tileSrc(item).then((src) => {
+    if (src && state.editing === item && !state.photo) { $('#photo-preview').src = src; $('#photo-preview').hidden = false; }
+  }).catch(() => {});
+}
+
+// Duplicate: start a new item with the same details, minus color, barcode and photo.
+$('#btn-duplicate').addEventListener('click', async () => {
+  const src = state.editing;
+  if (!src) return;
+  leaveEdit();
+  await fillFormFrom(src, ['color_primary', 'color_secondary', 'barcode']);
+  $('#add-title').textContent = 'Add item (copy)';
+  show('add', true);
+  toast('Copied. Pick the color and add a photo.');
+});
 
 function leaveEdit() {
   state.editing = null;
@@ -761,6 +794,8 @@ function leaveEdit() {
   $('#btn-save').textContent = 'Save item';
   $('#btn-cancel-edit').hidden = true;
   $('#btn-remove').hidden = true;
+  $('#btn-duplicate').hidden = true;
+  $('#btn-camera').textContent = 'Take photo';
   $('#wear-panel').hidden = true;
   $('#btn-scan').hidden = false;
   resetForm();
@@ -778,6 +813,10 @@ $('#add-form').addEventListener('submit', async (e) => {
     const btn = $('#btn-save');
     btn.disabled = true;
     try {
+      if (state.photo && state.photo.tile) {
+        const { item: withPhoto } = await api('photo', { item_id: state.editing.item_id, tile: state.photo.tile, original: state.photo.original });
+        if (withPhoto.tile_file_id) await db.put('images', state.photo.tile, withPhoto.tile_file_id);
+      }
       const { item } = await api('update', { item: { item_id: state.editing.item_id, ...fields } });
       state.items = state.items.map((it) => it.item_id === item.item_id ? item : it);
       writeJSON(ITEMS_KEY, state.items);
@@ -1157,8 +1196,8 @@ function renderTray() {
   if (!chosen.length) tray.innerHTML = '<p class="status">Tap pieces below to add them.</p>';
   chosen.forEach((it) => tray.appendChild(miniTile(it)));
 }
-function renderPicker() {
-  const box = $('#outfit-picker');
+// Tap-to-select grid of closet items, grouped by category.
+function buildPicker(box, selected, onChange) {
   box.innerHTML = '';
   const cats = [...state.settings.categories];
   state.items.forEach((it) => { if (it.category && !cats.includes(it.category)) cats.push(it.category); });
@@ -1171,18 +1210,22 @@ function renderPicker() {
     for (const it of list) {
       const tile = document.createElement('button');
       tile.type = 'button';
-      tile.className = 'tile' + (outfitDraft.item_ids.has(it.item_id) ? ' selected' : '');
+      tile.className = 'tile' + (selected.has(it.item_id) ? ' selected' : '');
+      tile.dataset.id = it.item_id;
       tile.innerHTML = tileLabel(it);
       tileSrc(it).then((src) => { if (src) tile.innerHTML = `<img src="${src}" alt="">`; }).catch(() => {});
       tile.onclick = () => {
-        outfitDraft.item_ids.has(it.item_id) ? outfitDraft.item_ids.delete(it.item_id) : outfitDraft.item_ids.add(it.item_id);
-        tile.classList.toggle('selected');
-        renderTray();
+        selected.has(it.item_id) ? selected.delete(it.item_id) : selected.add(it.item_id);
+        tile.classList.toggle('selected', selected.has(it.item_id));
+        onChange();
       };
       col.appendChild(tile);
     }
     box.appendChild(col);
   }
+}
+function renderPicker() {
+  buildPicker($('#outfit-picker'), outfitDraft.item_ids, renderTray);
   renderTray();
 }
 $('#btn-new-outfit').addEventListener('click', () => openOutfit(null));
@@ -1202,6 +1245,7 @@ $('#outfit-form').addEventListener('submit', async (e) => {
     state.outfits = state.outfits.filter((o) => o.outfit_id !== outfit.outfit_id).concat(outfit);
     writeJSON('closet.outfits', state.outfits);
     toast('Outfit saved.');
+    $('#plan-seg [data-pane=outfits]').click();
     show('outfits');
   } catch (err) {
     toast(navigator.onLine ? 'Could not save: ' + err.message : 'Saving outfits needs a connection.');
@@ -1280,6 +1324,7 @@ async function renderInsights() {
     <h3>Best value (cost per wear)</h3><div id="ins-value"></div>
     <h3>Most worn</h3><div id="ins-worn"></div>
     <h3>Never worn</h3><div id="ins-never"></div>
+    <h3>Declutter ideas</h3><div id="ins-declutter"></div>
     <h3>Cleared out</h3><div id="ins-removed"><p class="note">Loading…</p></div>
   </div>`;
 
@@ -1298,6 +1343,8 @@ async function renderInsights() {
   const nv = $('#ins-never');
   nv.innerHTML = `<p class="note">${never.length} of ${items.length} items have no wears logged.</p>`;
   never.sort((a, b) => priceOf(b) - priceOf(a)).slice(0, 5).forEach((it) => nv.appendChild(itemRow(it, priceOf(it) ? money(priceOf(it)) : '')));
+
+  renderDeclutter($('#ins-declutter'));
 
   try {
     if (!insightsExtra) insightsExtra = await api('insights');
@@ -1453,16 +1500,513 @@ $('#btn-import-add').addEventListener('click', async () => {
   fillPicks();
 });
 
+
+// ---------- segmented panes (Today/Outfits/Trips, Insights/Wishlist) ----------
+
+function wireSeg(segId, onPick) {
+  const seg = $('#' + segId);
+  const view = seg.closest('.view');
+  seg.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    view.querySelectorAll('[data-pane-box]').forEach((p) => { p.hidden = p.dataset.paneBox !== b.dataset.pane; });
+    onPick(b.dataset.pane);
+  }));
+}
+const currentPane = (segId) => ($('#' + segId).querySelector('button.on') || {}).dataset?.pane;
+function renderPlan() {
+  const pane = currentPane('plan-seg');
+  if (pane === 'today') renderToday();
+  if (pane === 'outfits') renderOutfits();
+  if (pane === 'trips') renderTrips();
+}
+wireSeg('plan-seg', renderPlan);
+wireSeg('ins-seg', (pane) => pane === 'wishlist' ? renderWishlist() : renderInsights());
+
+// ---------- what to wear today ----------
+
+const NEUTRALS = ['black', 'white', 'cream', 'gray', 'grey', 'charcoal', 'navy', 'tan', 'beige', 'brown', 'denim', 'olive', 'khaki'];
+const isNeutral = (c) => !c || NEUTRALS.includes(String(c).toLowerCase());
+const seasonNow = () => ['Winter', 'Winter', 'Spring', 'Spring', 'Spring', 'Summer', 'Summer', 'Summer', 'Fall', 'Fall', 'Fall', 'Winter'][new Date().getMonth()];
+const daysSince = (d) => d ? Math.max(0, Math.round((Date.now() - new Date(d + 'T12:00:00')) / 86400000)) : null;
+
+const WX_KEY = 'closet.weather';
+let weather = readJSON(WX_KEY, null);
+const WX_CODES = { 0: 'Clear', 1: 'Mostly clear', 2: 'Partly cloudy', 3: 'Cloudy', 45: 'Fog', 48: 'Fog', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle', 61: 'Rain', 63: 'Rain', 65: 'Heavy rain', 66: 'Freezing rain', 67: 'Freezing rain', 71: 'Snow', 73: 'Snow', 75: 'Heavy snow', 77: 'Snow', 80: 'Showers', 81: 'Showers', 82: 'Heavy showers', 85: 'Snow showers', 86: 'Snow showers', 95: 'Thunderstorms', 96: 'Thunderstorms', 99: 'Thunderstorms' };
+
+async function loadWeather(ask) {
+  const fresh = weather && Date.now() - weather.at < 60 * 60 * 1000;
+  if (fresh && !ask) return weather;
+  if (!state.options.weather && !ask) return weather;
+  if (!navigator.geolocation) return weather;
+  const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { timeout: 10000, maximumAge: 30 * 60 * 1000 }));
+  const lat = pos.coords.latitude.toFixed(2), lon = pos.coords.longitude.toFixed(2);
+  const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&temperature_unit=fahrenheit&timezone=auto&forecast_days=1`);
+  const d = await r.json();
+  weather = {
+    at: Date.now(),
+    now: Math.round(d.current.temperature_2m), code: d.current.weather_code,
+    hi: Math.round(d.daily.temperature_2m_max[0]), lo: Math.round(d.daily.temperature_2m_min[0]),
+    rain: d.daily.precipitation_probability_max[0] || 0,
+  };
+  state.options.weather = true;
+  writeJSON(OPTS_KEY, state.options);
+  writeJSON(WX_KEY, weather);
+  return weather;
+}
+
+function renderWeather() {
+  const box = $('#weather');
+  if (weather && Date.now() - weather.at < 6 * 60 * 60 * 1000) {
+    box.innerHTML = `<div><b>${weather.now}°F</b> ${esc(WX_CODES[weather.code] || '')}<div class="note">High ${weather.hi}° · Low ${weather.lo}°${weather.rain >= 30 ? ` · ${weather.rain}% chance of rain or snow` : ''}</div></div>`;
+  } else {
+    box.innerHTML = `<p class="note">Suggestions use the season (${seasonNow()}). Add the weather for better picks.</p><button type="button" class="secondary small" id="btn-weather">Use my location</button>`;
+    $('#btn-weather').onclick = async () => {
+      try { await loadWeather(true); renderToday(); }
+      catch (e) { toast('Could not get the weather. Check that location is allowed for this app.'); }
+    };
+  }
+}
+
+function feel() {
+  const t = weather && Date.now() - weather.at < 6 * 60 * 60 * 1000 ? Math.round((weather.hi + weather.now) / 2) : null;
+  if (t == null) return { Winter: 'cold', Spring: 'mild', Summer: 'hot', Fall: 'cool' }[seasonNow()];
+  return t < 45 ? 'cold' : t < 62 ? 'cool' : t < 78 ? 'mild' : 'hot';
+}
+
+// Weighted pick: favors pieces you haven't worn in a while, and never-worn pieces.
+function weightedPick(pool, extra = () => 1) {
+  const scored = pool.map((it) => {
+    const w = state.wears[it.item_id];
+    const since = w && w.last ? daysSince(w.last) : 60;
+    const base = (w && w.last === todayStr()) ? 0.05 : Math.min(8, 1 + since / 5) + (w ? 0 : 2);
+    return [it, base * extra(it)];
+  }).filter(([, w]) => w > 0);
+  const total = scored.reduce((s, [, w]) => s + w, 0);
+  let r = Math.random() * total;
+  for (const [it, w] of scored) { r -= w; if (r <= 0) return it; }
+  return scored.length ? scored[scored.length - 1][0] : null;
+}
+
+function suggestOutfit() {
+  const season = seasonNow();
+  const f = feel();
+  const ok = (it) => !splitList(it.season).length || splitList(it.season).includes(season);
+  const pool = (cats) => state.items.filter((it) => cats.includes(it.category) && ok(it));
+  const sub = (it, re) => re.test(String(it.subcategory || '') + ' ' + String(it.notes || ''));
+  const pieces = [];
+
+  const dresses = pool(['Dresses']);
+  const useDress = dresses.length && Math.random() < 0.25;
+  if (useDress) {
+    pieces.push(weightedPick(dresses));
+  } else {
+    const topCats = f === 'cold' || f === 'cool' ? ['Sweaters', 'Tops'] : ['Tops'];
+    const top = weightedPick(pool(topCats), (it) => (f === 'cold' && it.category === 'Sweaters' ? 2 : 1) * (f === 'hot' && sub(it, /long sleeve|flannel/i) ? 0.3 : 1));
+    if (top) pieces.push(top);
+    const bottom = weightedPick(pool(['Bottoms']), (it) => {
+      const shorts = sub(it, /short/i);
+      const shortsW = f === 'hot' ? (shorts ? 3 : 1) : f === 'cold' ? (shorts ? 0.05 : 1) : (shorts ? 0.4 : 1);
+      const colorW = top && !isNeutral(top.color_primary) && !isNeutral(it.color_primary) ? 0.3 : 1;
+      return shortsW * colorW;
+    });
+    if (bottom) pieces.push(bottom);
+  }
+  const shoes = weightedPick(pool(['Shoes']), (it) => (f === 'cold' || (weather && weather.rain >= 50)) && sub(it, /boot/i) ? 2.5 : (f === 'hot' && sub(it, /boot/i) ? 0.3 : 1));
+  if (shoes) pieces.push(shoes);
+  if (f === 'cold' || f === 'cool' || (weather && weather.rain >= 50)) {
+    const outer = weightedPick(pool(['Outerwear']), (it) => f === 'cold' && sub(it, /coat|parka|puffer/i) ? 3 : 1);
+    if (outer) pieces.push(outer);
+  }
+  return pieces.filter(Boolean);
+}
+
+let todayPick = null;
+function bestSavedOutfit() {
+  const scored = state.outfits.map((o) => {
+    const pieces = o.item_ids.map(itemById).filter(Boolean);
+    if (pieces.length < 2) return null;
+    const last = Math.max(...pieces.map((p) => (state.wears[p.item_id] && state.wears[p.item_id].last) ? new Date(state.wears[p.item_id].last).getTime() : 0));
+    const since = last ? (Date.now() - last) / 86400000 : 99;
+    if (since < 5) return null;
+    return [o, pieces, (Number(o.rating) || 3) + Math.min(since, 30) / 10];
+  }).filter(Boolean).sort((a, b) => b[2] - a[2]);
+  return scored[0] || null;
+}
+
+function suggestionCard(title, why, pieces, actions) {
+  const card = document.createElement('div');
+  card.className = 'suggest';
+  card.innerHTML = `<h3>${esc(title)}</h3><div class="why">${esc(why)}</div><div class="row"></div><div class="actions"></div>`;
+  pieces.forEach((p) => { const m = miniTile(p); m.onclick = () => openEdit(p); card.querySelector('.row').appendChild(m); });
+  actions.forEach(([label, fn, primary]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = primary ? 'primary small-primary' : 'secondary small';
+    b.textContent = label;
+    b.onclick = () => fn(b);
+    card.querySelector('.actions').appendChild(b);
+  });
+  return card;
+}
+
+async function wearPieces(pieces, btn, outfitId) {
+  btn.disabled = true;
+  try {
+    await logWear(pieces.map((p) => p.item_id), outfitId);
+    btn.textContent = 'Worn today ✓';
+    toast(`Logged ${pieces.length} pieces for today.`);
+  } catch (e) {
+    btn.disabled = false;
+    toast(navigator.onLine ? 'Could not log it: ' + e.message : 'Logging wears needs a connection.');
+  }
+}
+
+async function renderToday() {
+  renderWeather();
+  if (state.options.weather) loadWeather(false).then(() => renderWeather()).catch(() => {});
+  const box = $('#today');
+  box.innerHTML = '';
+  if (state.items.length < 2) { box.innerHTML = '<p class="empty">Add a few tops, bottoms and shoes to get outfit ideas.</p>'; return; }
+  if (!todayPick || !todayPick.every((p) => itemById(p.item_id))) todayPick = suggestOutfit();
+  const f = feel();
+  const why = [`${seasonNow()}`, { cold: 'cold out', cool: 'cool out', mild: 'mild out', hot: 'hot out' }[f], 'favors pieces you haven\'t worn lately'].join(' · ');
+  if (todayPick.length) {
+    box.appendChild(suggestionCard('Idea for today', why, todayPick, [
+      ['Shuffle', () => { todayPick = suggestOutfit(); renderToday(); }],
+      ['Save', () => openOutfitFrom(todayPick)],
+      ['Wear this', (b) => wearPieces(todayPick, b), true],
+    ]));
+  } else {
+    box.innerHTML = '<p class="empty">Nothing in season to suggest. Check the Season tags on your items.</p>';
+  }
+  const saved = bestSavedOutfit();
+  if (saved) {
+    const [o, pieces] = saved;
+    box.appendChild(suggestionCard(`From your outfits: ${o.name || 'Untitled'}`, [stars(Number(o.rating)), o.occasion, 'not worn in a while'].filter(Boolean).join(' · '), pieces, [
+      ['Wear this', (b) => wearPieces(pieces, b, o.outfit_id), true],
+    ]));
+  }
+}
+
+function openOutfitFrom(pieces) {
+  openOutfit(null);
+  pieces.forEach((p) => outfitDraft.item_ids.add(p.item_id));
+  renderPicker();
+}
+
+// ---------- trips / packing lists ----------
+
+let tripDraft = null;
+const tripDays = (a, b) => (a && b) ? Math.max(1, Math.round((new Date(b) - new Date(a)) / 86400000) + 1) : 0;
+
+function renderTrips() {
+  const list = $('#trip-list');
+  list.innerHTML = '';
+  const trips = [...state.trips].sort((a, b) => String(a.start_date || '9').localeCompare(String(b.start_date || '9')));
+  $('#trips-empty').hidden = trips.length > 0;
+  for (const t of trips) {
+    const total = t.item_ids.filter(itemById).length;
+    const packed = t.packed_ids.filter((id) => t.item_ids.includes(id) && itemById(id)).length;
+    const card = document.createElement('div');
+    card.className = 'trip-card';
+    const dates = [t.start_date && niceDate(t.start_date), t.end_date && niceDate(t.end_date)].filter(Boolean).join(' – ');
+    card.innerHTML = `<h3>${esc(t.name)}</h3><div class="meta">${esc(dates || 'No dates')} · ${packed} of ${total} packed</div>
+      <div class="progress"><i style="width:${total ? (packed / total) * 100 : 0}%"></i></div>
+      <div class="actions"><button type="button" class="secondary small">Open packing list</button></div>`;
+    card.querySelector('button').onclick = () => openTrip(t);
+    list.appendChild(card);
+  }
+}
+
+function openTrip(t) {
+  tripDraft = {
+    trip_id: t ? t.trip_id : '',
+    item_ids: new Set(t ? t.item_ids.filter(itemById) : []),
+    packed_ids: new Set(t ? t.packed_ids : []),
+  };
+  const f = $('#trip-form');
+  f.reset();
+  f.name.value = t ? t.name : '';
+  f.start_date.value = t ? t.start_date || '' : '';
+  f.end_date.value = t ? t.end_date || '' : '';
+  f.notes.value = t ? t.notes || '' : '';
+  $('#trip-title').textContent = t ? t.name : 'New trip';
+  $('#btn-archive-trip').hidden = !t;
+  $('#trip-add-outfit').innerHTML = '<option value="">Choose an outfit…</option>'
+    + state.outfits.map((o) => `<option value="${esc(o.outfit_id)}">${esc(o.name || 'Untitled')}</option>`).join('');
+  renderTripLists();
+  show('trip');
+}
+
+function tripHint() {
+  const f = $('#trip-form');
+  const days = tripDays(f.start_date.value, f.end_date.value);
+  $('#trip-hint').textContent = days
+    ? `${days} day${days === 1 ? '' : 's'}: about ${Math.min(days, 7)} tops, ${Math.max(1, Math.ceil(days / 3))} bottoms and ${days > 3 ? '2' : '1–2'} pairs of shoes.`
+    : '';
+}
+
+function renderTripLists() {
+  tripHint();
+  const box = $('#trip-checklist');
+  box.innerHTML = '';
+  const chosen = [...tripDraft.item_ids].map(itemById).filter(Boolean);
+  const packed = chosen.filter((it) => tripDraft.packed_ids.has(it.item_id)).length;
+  $('#trip-count').textContent = chosen.length ? `${packed} of ${chosen.length} packed` : '';
+  if (!chosen.length) box.innerHTML = '<p class="note">Add pieces below, or add a saved outfit.</p>';
+  const cats = [...new Set(chosen.map((it) => it.category))];
+  for (const cat of cats) {
+    box.insertAdjacentHTML('beforeend', `<div class="cat-label">${esc(cat)}</div>`);
+    chosen.filter((it) => it.category === cat).forEach((it) => {
+      const row = document.createElement('label');
+      const on = tripDraft.packed_ids.has(it.item_id);
+      row.className = 'check-row' + (on ? ' done' : '');
+      row.innerHTML = `<input type="checkbox" ${on ? 'checked' : ''}><span class="grow">${esc([it.color_primary, it.brand, it.subcategory || it.category].filter(Boolean).join(' '))}</span><button type="button" class="x" aria-label="Remove from trip">×</button>`;
+      row.insertBefore(miniTile(it), row.querySelector('.grow'));
+      row.querySelector('input').onchange = (e) => {
+        e.target.checked ? tripDraft.packed_ids.add(it.item_id) : tripDraft.packed_ids.delete(it.item_id);
+        row.classList.toggle('done', e.target.checked);
+        $('#trip-count').textContent = `${chosen.filter((x) => tripDraft.packed_ids.has(x.item_id)).length} of ${chosen.length} packed`;
+        if (tripDraft.trip_id) saveTrip(true);
+      };
+      row.querySelector('.x').onclick = (e) => {
+        e.preventDefault();
+        tripDraft.item_ids.delete(it.item_id);
+        tripDraft.packed_ids.delete(it.item_id);
+        renderTripLists();
+      };
+      box.appendChild(row);
+    });
+  }
+  buildPicker($('#trip-picker'), tripDraft.item_ids, renderTripChecklistOnly);
+}
+function renderTripChecklistOnly() {
+  const y = window.scrollY;
+  renderTripLists();
+  window.scrollTo(0, y);
+}
+
+let tripSaveTimer = null;
+async function saveTrip(quiet) {
+  const f = $('#trip-form');
+  const payload = {
+    trip_id: tripDraft.trip_id || undefined,
+    name: f.name.value.trim() || 'Trip',
+    start_date: f.start_date.value, end_date: f.end_date.value, notes: f.notes.value.trim(),
+    item_ids: [...tripDraft.item_ids], packed_ids: [...tripDraft.packed_ids].filter((id) => tripDraft.item_ids.has(id)),
+  };
+  if (quiet) {
+    clearTimeout(tripSaveTimer);
+    return new Promise((resolve) => { tripSaveTimer = setTimeout(() => saveTripNow(payload, true).then(resolve), 600); });
+  }
+  return saveTripNow(payload, false);
+}
+async function saveTripNow(payload, quiet) {
+  try {
+    const { trip } = await api('trip', { trip: payload });
+    tripDraft.trip_id = trip.trip_id;
+    state.trips = state.trips.filter((t) => t.trip_id !== trip.trip_id).concat(trip);
+    writeJSON('closet.trips', state.trips);
+    $('#btn-archive-trip').hidden = false;
+    return true;
+  } catch (e) {
+    toast(navigator.onLine ? 'Could not save the trip: ' + e.message : 'Saving trips needs a connection.');
+    return false;
+  }
+}
+['start_date', 'end_date'].forEach((n) => $('#trip-form').elements[n].addEventListener('change', tripHint));
+$('#trip-add-outfit').addEventListener('change', (e) => {
+  const o = state.outfits.find((x) => x.outfit_id === e.target.value);
+  if (o) o.item_ids.filter(itemById).forEach((id) => tripDraft.item_ids.add(id));
+  e.target.value = '';
+  renderTripLists();
+});
+$('#btn-new-trip').addEventListener('click', () => openTrip(null));
+$('#btn-cancel-trip').addEventListener('click', () => { show('outfits'); });
+$('#trip-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('#btn-save-trip').disabled = true;
+  const ok = await saveTrip(false);
+  $('#btn-save-trip').disabled = false;
+  if (ok) { toast('Trip saved.'); show('outfits'); }
+});
+$('#btn-archive-trip').addEventListener('click', async () => {
+  if (!tripDraft.trip_id || !confirm('Delete this trip? Your clothes stay in your closet.')) return;
+  try {
+    await api('trip', { trip: { trip_id: tripDraft.trip_id, archive: true } });
+    state.trips = state.trips.filter((t) => t.trip_id !== tripDraft.trip_id);
+    writeJSON('closet.trips', state.trips);
+    toast('Trip deleted.');
+    show('outfits');
+  } catch (err) { toast('Could not delete: ' + err.message); }
+});
+
+// ---------- declutter ideas (shown in Insights) ----------
+
+function declutterList(months) {
+  const cutoff = months * 30.4;
+  return state.items.filter((it) => {
+    const w = state.wears[it.item_id];
+    if (w && w.last) return daysSince(w.last) >= cutoff;
+    const added = String(it.date_added || '').slice(0, 10);
+    return added && daysSince(added) >= cutoff;
+  }).sort((a, b) => priceOf(a) - priceOf(b));
+}
+
+function renderDeclutter(box) {
+  const months = Number(state.options.declutterMonths || 12);
+  box.innerHTML = `<select class="ins-select" aria-label="Time without wearing">
+      <option value="6" ${months === 6 ? 'selected' : ''}>Not worn in 6 months</option>
+      <option value="12" ${months === 12 ? 'selected' : ''}>Not worn in 12 months</option>
+      <option value="24" ${months === 24 ? 'selected' : ''}>Not worn in 2 years</option>
+    </select><div class="dl"></div>`;
+  box.querySelector('select').onchange = (e) => {
+    state.options.declutterMonths = Number(e.target.value);
+    writeJSON(OPTS_KEY, state.options);
+    renderDeclutter(box);
+  };
+  const list = declutterList(months);
+  const dl = box.querySelector('.dl');
+  if (!list.length) {
+    dl.innerHTML = '<p class="note">Nothing to clear out. Items count once they have gone this long without a logged wear.</p>';
+    return;
+  }
+  dl.innerHTML = `<p class="note">${list.length} item${list.length === 1 ? '' : 's'} to think about. Tap one to donate, sell or keep it.</p>`;
+  list.slice(0, 12).forEach((it) => {
+    const w = state.wears[it.item_id];
+    const row = itemRow(it, w && w.last ? niceDate(w.last) : 'never');
+    row.onclick = async () => { await openEdit(it); openRemove(); };
+    dl.appendChild(row);
+  });
+}
+
+// ---------- wishlist ----------
+
+const BASICS = [
+  { name: 'White T-shirt', category: 'Tops', color: 'White', has: (i) => i.category === 'Tops' && /white/i.test(i.color_primary) },
+  { name: 'Black T-shirt', category: 'Tops', color: 'Black', has: (i) => i.category === 'Tops' && /black/i.test(i.color_primary) },
+  { name: 'Blue jeans', category: 'Bottoms', color: 'Denim', has: (i) => i.category === 'Bottoms' && (/jean|denim/i.test(i.subcategory + ' ' + i.notes + ' ' + i.material) || /denim/i.test(i.color_primary)) },
+  { name: 'Neutral trousers or chinos', category: 'Bottoms', color: 'Tan', has: (i) => i.category === 'Bottoms' && !/jean|denim|short/i.test(i.subcategory + ' ' + i.notes) && isNeutral(i.color_primary) && i.color_primary },
+  { name: 'Neutral sweater', category: 'Sweaters', color: 'Gray', has: (i) => i.category === 'Sweaters' && isNeutral(i.color_primary) },
+  { name: 'Everyday jacket', category: 'Outerwear', color: '', has: (i) => i.category === 'Outerwear' },
+  { name: 'Warm winter coat', category: 'Outerwear', color: '', has: (i) => i.category === 'Outerwear' && /coat|parka|puffer|down/i.test(i.subcategory + ' ' + i.notes) },
+  { name: 'White sneakers', category: 'Shoes', color: 'White', has: (i) => i.category === 'Shoes' && /white/i.test(i.color_primary) },
+  { name: 'Boots', category: 'Shoes', color: 'Brown', has: (i) => i.category === 'Shoes' && /boot/i.test(i.subcategory + ' ' + i.notes) },
+  { name: 'Blazer', category: 'Suits & Blazers', color: 'Navy', has: (i) => i.category === 'Suits & Blazers' },
+  { name: 'Belt', category: 'Accessories', color: 'Brown', has: (i) => i.category === 'Accessories' && /belt/i.test(i.subcategory + ' ' + i.notes) },
+];
+
+let wishEditing = null;
+function openWish(w, preset) {
+  wishEditing = w || null;
+  const f = $('#wish-form');
+  f.reset();
+  f.category.innerHTML = '<option value=""></option>' + state.settings.categories.map((c) => `<option>${esc(c)}</option>`).join('');
+  f.color.innerHTML = '<option value=""></option>' + state.settings.colors.map((c) => `<option>${esc(c)}</option>`).join('');
+  const src = w || preset || {};
+  ['name', 'category', 'brand', 'size', 'color', 'target_price', 'link', 'notes'].forEach((k) => { if (src[k] != null) f.elements[k].value = src[k]; });
+  $('#wish-title').textContent = w ? 'Edit wish' : 'Add to wishlist';
+  $('#btn-archive-wish').hidden = !w;
+  $('#wish-sheet').hidden = false;
+}
+const closeWish = () => { $('#wish-sheet').hidden = true; };
+$('#btn-new-wish').addEventListener('click', () => openWish(null));
+$('#btn-cancel-wish').addEventListener('click', closeWish);
+$('#wish-sheet').addEventListener('click', (e) => { if (e.target.id === 'wish-sheet') closeWish(); });
+
+async function saveWish(payload) {
+  const { wish } = await api('wish', { wish: payload });
+  state.wishlist = state.wishlist.filter((x) => x.wish_id !== wish.wish_id);
+  if (wish.status !== 'archived') state.wishlist.push(wish);
+  writeJSON('closet.wishlist', state.wishlist);
+  return wish;
+}
+$('#wish-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target).entries());
+  try {
+    await saveWish({ ...f, wish_id: wishEditing ? wishEditing.wish_id : undefined, status: wishEditing ? wishEditing.status : 'active' });
+    closeWish();
+    renderWishlist();
+    toast('Saved to your wishlist.');
+  } catch (err) { toast(navigator.onLine ? 'Could not save: ' + err.message : 'The wishlist needs a connection.'); }
+});
+$('#btn-archive-wish').addEventListener('click', async () => {
+  if (!wishEditing) return;
+  try {
+    await api('wish', { wish: { wish_id: wishEditing.wish_id, archive: true } });
+    state.wishlist = state.wishlist.filter((x) => x.wish_id !== wishEditing.wish_id);
+    writeJSON('closet.wishlist', state.wishlist);
+    closeWish();
+    renderWishlist();
+  } catch (err) { toast('Could not delete: ' + err.message); }
+});
+
+async function boughtWish(w) {
+  try { await saveWish({ ...w, status: 'bought' }); } catch (err) { return toast('Could not update: ' + err.message); }
+  leaveEdit();
+  resetForm();
+  await fillFormFrom({
+    category: w.category || state.settings.categories[0], brand: w.brand, size: w.size,
+    color_primary: state.settings.colors.includes(w.color) ? w.color : '',
+    price_paid: '', notes: w.name, purchase_date: todayStr(),
+  }, []);
+  $('#add-title').textContent = 'Add item (from wishlist)';
+  show('add', true);
+  toast('Nice! Add the price you paid and a photo.');
+}
+
+function renderWishlist() {
+  const list = $('#wish-list');
+  list.innerHTML = '';
+  const active = state.wishlist.filter((w) => w.status !== 'bought');
+  if (!active.length) list.innerHTML = '<p class="empty">Nothing on your wishlist yet.</p>';
+  for (const w of active) {
+    const card = document.createElement('div');
+    card.className = 'wish-card';
+    const details = [w.category, w.color, w.brand, w.size && 'Size ' + w.size, w.target_price && 'Target ' + money(Number(w.target_price))].filter(Boolean).join(' · ');
+    card.innerHTML = `<h3>${esc(w.name)}</h3><div class="meta">${esc(details)}${w.notes ? '<br>' + esc(w.notes) : ''}</div><div class="actions"></div>`;
+    const acts = card.querySelector('.actions');
+    if (/^https?:\/\//i.test(w.link || '')) {
+      const a = document.createElement('a');
+      a.className = 'secondary'; a.href = w.link; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Open link';
+      acts.appendChild(a);
+    }
+    [['Edit', () => openWish(w)], ['Bought it', () => boughtWish(w)]].forEach(([label, fn]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'secondary small'; b.textContent = label; b.onclick = fn; acts.appendChild(b);
+    });
+    list.appendChild(card);
+  }
+
+  const gaps = $('#wish-gaps');
+  const missing = BASICS.filter((b) => state.settings.categories.includes(b.category))
+    .filter((b) => !state.items.some((i) => b.has({ ...i, subcategory: i.subcategory || '', notes: i.notes || '', material: i.material || '', color_primary: i.color_primary || '' })))
+    .filter((b) => !state.wishlist.some((w) => w.name.toLowerCase() === b.name.toLowerCase()));
+  gaps.innerHTML = missing.length ? '' : '<p class="note">You have all the everyday basics covered.</p>';
+  missing.forEach((b) => {
+    const row = document.createElement('div');
+    row.className = 'gap-row';
+    row.innerHTML = `<span>${esc(b.name)}</span><button type="button" class="secondary small">+ Wishlist</button>`;
+    row.querySelector('button').onclick = () => openWish(null, { name: b.name, category: b.category, color: b.color });
+    gaps.appendChild(row);
+  });
+
+  const bought = state.wishlist.filter((w) => w.status === 'bought');
+  $('#wish-bought').innerHTML = bought.length
+    ? `<h3 class="pick-head">Bought</h3>` + bought.map((w) => `<div class="gap-row"><span>${esc(w.name)}</span><span class="note">✓</span></div>`).join('')
+    : '';
+}
+
 // ---------- view hooks ----------
 
 window.onShow = (view) => {
-  if (view === 'outfits') renderOutfits();
-  if (view === 'insights') renderInsights();
+  if (view === 'outfits') renderPlan();
+  if (view === 'insights') currentPane('ins-seg') === 'wishlist' ? renderWishlist() : renderInsights();
 };
 window.onDataChanged = () => {
   insightsExtra = null;
-  if (!$('#view-outfits').hidden) renderOutfits();
-  if (!$('#view-insights').hidden) renderInsights();
+  if (!$('#view-outfits').hidden) renderPlan();
+  if (!$('#view-insights').hidden) window.onShow('insights');
 };
 
 // ---------- start ----------
@@ -1473,9 +2017,11 @@ if ('serviceWorker' in navigator) {
     .then((reg) => reg.update())
     .catch(() => {});
   // When a new version takes over, reload once so the new code runs.
+  // Only for updates: on a first visit there is no old version to replace.
+  const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded || !navigator.serviceWorker.controller) return;
+    if (reloaded || !hadController) return;
     reloaded = true;
     location.reload();
   });
