@@ -1,13 +1,14 @@
 // Caches the app shell so the closet opens offline, and keeps the cut-out tool after its first download.
 // Google calls always go to the network.
-const CACHE = 'closet-v3';
+const CACHE = 'closet-v6';
 const MODEL_CACHE = 'closet-models-v1';
 const MODEL_HOSTS = ['staticimgly.com', 'cdn.jsdelivr.net'];
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's HTTP cache so a new version is never mixed with old files.
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -29,7 +30,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== self.location.origin || e.request.method !== 'GET') return;
   // Network first for fresh code, cache as fallback when offline.
   e.respondWith(
-    fetch(e.request)
+    fetch(url.href, { cache: 'no-cache' })
       .then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res; })
       .catch(() => caches.match(e.request).then(r => r || caches.match('index.html')))
   );

@@ -26,6 +26,7 @@
         <button type="button" data-filter="all" class="on">All <span id="count-all"></span></button>
         <button type="button" data-filter="needs">Needs details <span id="count-needs"></span></button>
       </div>
+      <div id="section-filters" class="filters scroll" hidden></div>
       <p id="board-empty" class="empty" hidden>No items yet. Tap + to add your first piece.</p>
       <div id="board" class="board"></div>
     </section>
@@ -33,6 +34,10 @@
     <!-- Add item -->
     <section id="view-add" class="view" hidden>
       <h2 id="add-title">Add item</h2>
+      <div id="wear-panel" class="wear-panel" hidden>
+        <p id="wear-stats"></p>
+        <button type="button" id="btn-wear" class="secondary">Wore it today</button>
+      </div>
       <div class="photo-box">
         <img id="photo-preview" alt="" hidden>
         <p id="photo-hint">Take a photo of the item laid flat on a plain surface.</p>
@@ -97,13 +102,79 @@
           <label>Barcode <input name="barcode" inputmode="numeric" autocomplete="off"></label>
         </details>
 
+        <div class="field">
+          <span class="field-label">Sections <span class="opt">(your own groups, like Work or Gym)</span></span>
+          <div id="section-chips" class="chips"></div>
+          <div class="inline-add">
+            <input id="section-new" placeholder="New section" autocomplete="off">
+            <button type="button" id="btn-section-add" class="secondary small">Add</button>
+          </div>
+        </div>
         <label>Notes <textarea name="notes" rows="2"></textarea></label>
         <button type="submit" class="primary" id="btn-save">Save item</button>
         <button type="button" class="link center" id="btn-cancel-edit" hidden>Cancel</button>
+        <button type="button" class="danger" id="btn-remove" hidden>Remove from closet…</button>
       </form>
     </section>
 
     <!-- Settings -->
+    <!-- Outfits -->
+    <section id="view-outfits" class="view" hidden>
+      <div class="row-head">
+        <h2>Outfits</h2>
+        <button type="button" id="btn-new-outfit" class="secondary small">New outfit</button>
+      </div>
+      <p id="outfits-empty" class="empty">No outfits yet. Tap New outfit and pick two or more pieces.</p>
+      <div id="outfit-list"></div>
+    </section>
+
+    <!-- Outfit builder -->
+    <section id="view-outfit" class="view" hidden>
+      <h2 id="outfit-title">New outfit</h2>
+      <div id="outfit-tray" class="tray"><p class="status">Tap pieces below to add them.</p></div>
+      <h3 class="pick-head first">Pick pieces</h3>
+      <div id="outfit-picker" class="board picker"></div>
+      <form id="outfit-form">
+        <label>Name <input name="name" placeholder="for example Friday casual" autocomplete="off"></label>
+        <label>Occasion <input name="occasion" list="occasion-list" placeholder="Work, Weekend, Date night…" autocomplete="off">
+          <datalist id="occasion-list"></datalist>
+        </label>
+        <div class="field">
+          <span class="field-label">Rating</span>
+          <div id="outfit-stars" class="stars">
+            <button type="button" data-v="1">★</button><button type="button" data-v="2">★</button><button type="button" data-v="3">★</button><button type="button" data-v="4">★</button><button type="button" data-v="5">★</button>
+          </div>
+        </div>
+        <button type="submit" class="primary" id="btn-save-outfit">Save outfit</button>
+        <button type="button" class="link center" id="btn-cancel-outfit">Cancel</button>
+        <button type="button" class="danger" id="btn-archive-outfit" hidden>Delete outfit</button>
+      </form>
+    </section>
+
+    <!-- Insights -->
+    <section id="view-insights" class="view" hidden>
+      <h2>Insights</h2>
+      <div id="insights"></div>
+    </section>
+
+    <!-- Import from email -->
+    <section id="view-import" class="view" hidden>
+      <h2>Import orders from email</h2>
+      <p class="status">This reads clothing order confirmations in the Gmail account that owns this closet's Google Sheet. Nothing is added until you choose items below.</p>
+      <div class="inline-add">
+        <select id="import-days">
+          <option value="90">Last 3 months</option>
+          <option value="365" selected>Last 12 months</option>
+          <option value="730">Last 2 years</option>
+        </select>
+        <button type="button" id="btn-scan-orders" class="secondary small">Search email</button>
+      </div>
+      <p id="import-status" class="status"></p>
+      <div id="import-results"></div>
+      <button type="button" id="btn-import-add" class="primary" hidden>Add selected items</button>
+      <button type="button" class="link center" id="btn-import-back">Back to Settings</button>
+    </section>
+
     <section id="view-settings" class="view" hidden>
       <h2>Settings</h2>
       <form id="settings-form">
@@ -117,6 +188,10 @@
       </form>
       <p id="settings-status" class="status"></p>
 
+      <h2 class="spaced">Import</h2>
+      <button type="button" id="btn-open-import" class="secondary">Import orders from email</button>
+      <p class="status">Finds clothing orders in this closet owner's Gmail and lets you pick what to add.</p>
+
       <h2 class="spaced">Photos</h2>
       <label class="toggle"><input type="checkbox" id="opt-cutout" checked> Remove backgrounds automatically</label>
       <button type="button" id="btn-preload" class="secondary">Download cut-out tool now (about 40 MB)</button>
@@ -124,12 +199,18 @@
       <button type="button" id="btn-test-cutout" class="secondary">Test background removal</button>
       <div id="cutout-test" class="cutout-test" hidden><img id="cutout-test-img" alt="Test result"></div>
       <p id="cutout-status" class="status"></p>
+
+      <h2 class="spaced">About</h2>
+      <p id="app-version" class="status">App version: old</p>
+      <button type="button" id="btn-force-update" class="secondary">Check for app update</button>
     </section>
   </main>
 
   <nav class="tabbar">
     <button data-view="board" class="active">Closet</button>
+    <button data-view="outfits">Outfits</button>
     <button data-view="add" class="add">+</button>
+    <button data-view="insights">Insights</button>
     <button data-view="settings">Settings</button>
   </nav>
 
@@ -147,7 +228,32 @@
     </div>
   </div>
 
-  <div id="toast" class="toast" hidden></div>
+  <!-- Remove item sheet -->
+  <div id="remove-sheet" class="sheet" hidden>
+    <form id="remove-form" class="sheet-card">
+      <h2>Remove item</h2>
+      <p class="status" id="remove-what"></p>
+      <div class="field">
+        <span class="field-label">What happened?</span>
+        <div id="reason-chips" class="chips"></div>
+      </div>
+      <label>Date <input name="date" type="date" required></label>
+      <div data-for="sold" hidden>
+        <label>Sold for <input name="amount_recovered" inputmode="decimal" placeholder="$"></label>
+        <label>Buyer or where sold <input name="recipient_sold" placeholder="for example Poshmark, a friend" autocomplete="off"></label>
+      </div>
+      <div data-for="donated" hidden>
+        <label>Donation value <span class="opt">(for taxes, optional)</span> <input name="donation_value" inputmode="decimal" placeholder="$"></label>
+        <label>Donated to <input name="recipient_donated" placeholder="for example Goodwill" autocomplete="off"></label>
+      </div>
+      <label>Notes <input name="notes" autocomplete="off"></label>
+      <button type="submit" class="primary" id="btn-confirm-remove" disabled>Remove item</button>
+      <button type="button" class="link center" id="btn-cancel-remove">Cancel</button>
+      <p class="status small">The item leaves your board. Its row and photos stay in Google, and the details go to the Removals tab.</p>
+    </form>
+  </div>
+
+  <div id="toast" class="toast" hidden><span id="toast-text"></span><button type="button" id="toast-action" hidden></button></div>
   <script src="app.js"></script>
 </body>
 </html>

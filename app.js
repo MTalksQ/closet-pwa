@@ -1,4 +1,4 @@
-/* Digital Closet — Phase 1 (cut-out, pickers, full details, edit, filters, search, barcode)
+/* Digital Closet — Phase 1 + Phase 2 (remove, wears, sections, outfits, insights, email import)
  * Talks to the Apps Script web app. Saves locally first, uploads in the
  * background, and caches thumbnails on the phone.
  */
@@ -7,6 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
+const APP_VERSION = '2026-12-27.6';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -38,6 +39,9 @@ const DEFAULT_SETTINGS = {
 const state = {
   config: readJSON(CFG_KEY, null),
   items: readJSON(ITEMS_KEY, []),
+  wears: readJSON('closet.wears', {}),
+  outfits: readJSON('closet.outfits', []),
+  section: '',
   settings: readJSON(SETTINGS_KEY, DEFAULT_SETTINGS),
   photo: null, // { tile, original, cutTile, plainTile, mode } as {mime, base64}
   options: readJSON(OPTS_KEY, { cutout: true }),
@@ -233,7 +237,9 @@ async function renderBoard() {
   $('#count-needs').textContent = needs.length || '';
   const q = state.query.trim().toLowerCase();
   const matches = (it) => !q || q.split(/\s+/).every((w) => SEARCH_FIELDS.some((k) => String(it[k] ?? '').toLowerCase().includes(w)));
-  const shown = (state.filter === 'needs' ? needs : all).filter(matches);
+  const inSection = (it) => !state.section || splitList(it.sections).includes(state.section);
+  const shown = (state.filter === 'needs' ? needs : all).filter(matches).filter(inSection);
+  renderSectionFilters(all);
   $('#board-empty').textContent = state.filter === 'needs'
     ? 'Nothing needs details. Nice.' : 'No items yet. Tap + to add your first piece.';
   if (q && !shown.length) $('#board-empty').textContent = 'No matches.';
@@ -255,13 +261,28 @@ async function renderBoard() {
       tile.onclick = () => it._pending ? toast('Still uploading. You can edit it in a moment.') : openEdit(it);
       col.appendChild(tile);
       const dot = needsDetails(it) ? '<i class="dot" title="Needs details"></i>' : '';
-      tile.innerHTML = dot;
+      tile.innerHTML = tileLabel(it) + dot;
       tileSrc(it).then(src => {
         if (src) tile.innerHTML = `<img src="${src}" alt="">${dot}`;
       }).catch(() => {});
     }
     board.appendChild(col);
   }
+}
+
+const splitList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+const tileLabel = (it) => `<span class="tile-label"><b>${esc(it.brand || '')}</b>${esc(it.subcategory || it.category || '')}${it.color_primary ? '<br>' + esc(it.color_primary) : ''}</span>`;
+
+function renderSectionFilters(all) {
+  const box = $('#section-filters');
+  const sections = uniqueSorted(all.flatMap((it) => splitList(it.sections)));
+  if (state.section && !sections.includes(state.section)) state.section = '';
+  box.hidden = !sections.length;
+  box.innerHTML = sections.map((sec) => `<button type="button" data-section="${esc(sec)}" class="${sec === state.section ? 'on' : ''}">${esc(sec)}</button>`).join('');
+  box.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    state.section = state.section === b.dataset.section ? '' : b.dataset.section;
+    renderBoard();
+  }));
 }
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -274,9 +295,13 @@ async function refresh() {
   if (!state.config) return;
   try {
     setSync('Syncing…');
-    const [{ settings }, { items }] = await Promise.all([api('settings'), api('list')]);
+    const [{ settings }, list] = await Promise.all([api('settings'), api('list')]);
     if (settings.categories.length) state.settings = settings;
-    state.items = items;
+    state.items = list.items;
+    state.wears = list.wears || {};
+    state.outfits = list.outfits || [];
+    writeJSON('closet.wears', state.wears);
+    writeJSON('closet.outfits', state.outfits);
     writeJSON(SETTINGS_KEY, state.settings);
     writeJSON(ITEMS_KEY, state.items);
     fillPickers();
@@ -285,6 +310,7 @@ async function refresh() {
     setSync(navigator.onLine ? 'Sync error' : 'Offline');
   }
   renderBoard();
+  if (window.onDataChanged) window.onDataChanged();
 }
 
 async function flushQueue() {
@@ -594,6 +620,7 @@ async function fillPicks() {
     fillPick(form.elements[field + '_pick'], await pickOptions(field), PICKS[field].newLabel);
   }
   fillSubcats();
+  renderSectionChips();
 }
 
 async function fillSubcats() {
@@ -646,6 +673,7 @@ async function readForm(form) {
     purchase_date: f.purchase_date || '',
     barcode: String(f.barcode || '').trim(),
     notes: f.notes || '',
+    sections: getSections(),
   };
   for (const field of Object.keys(PICKS)) out[field] = await resolvePick(field, f);
   return out;
@@ -659,6 +687,7 @@ function resetForm() {
   if (!state.editing) form.category.value = keepCat;
   Object.keys(PICKS).forEach((f) => { const n = form.elements[f + '_new']; n.hidden = true; n.required = false; });
   setSeasons('');
+  setSections('');
   $('#more-details').open = false;
 }
 
@@ -684,6 +713,8 @@ async function openEdit(item) {
   form.price_paid.value = item.price_paid === '' || item.price_paid == null ? '' : item.price_paid;
   form.purchase_date.value = dateOnly(item.purchase_date);
   setSeasons(item.season);
+  setSections(item.sections);
+  showWearPanel(item);
   for (const field of Object.keys(PICKS)) {
     const sel = form.elements[field + '_pick'];
     const v = String(item[field] ?? '').trim();
@@ -695,6 +726,7 @@ async function openEdit(item) {
   $('#add-title').textContent = 'Edit item';
   $('#btn-save').textContent = 'Save changes';
   $('#btn-cancel-edit').hidden = false;
+  $('#btn-remove').hidden = false;
   $('#photo-actions').hidden = true;
   $('#photo-review').hidden = true;
   $('#btn-scan').hidden = true;
@@ -710,6 +742,8 @@ function leaveEdit() {
   $('#add-title').textContent = 'Add item';
   $('#btn-save').textContent = 'Save item';
   $('#btn-cancel-edit').hidden = true;
+  $('#btn-remove').hidden = true;
+  $('#wear-panel').hidden = true;
   $('#btn-scan').hidden = false;
   resetForm();
   resetPhoto();
@@ -751,6 +785,85 @@ $('#add-form').addEventListener('submit', async (e) => {
   show('board');
   flushQueue();
 });
+
+// ---------- remove item (Phase 2) ----------
+
+const REASON_LABELS = { donated: 'Donated', sold: 'Sold', trashed: 'Trashed', lost: 'Lost' };
+let removeReason = '';
+
+function openRemove() {
+  const it = state.editing;
+  if (!it) return;
+  const form = $('#remove-form');
+  form.reset();
+  removeReason = '';
+  form.date.value = new Date().toLocaleDateString('en-CA');
+  $('#remove-what').textContent = [it.color_primary, it.brand, it.subcategory || it.category].filter(Boolean).join(' ');
+  const reasons = state.settings.removalReasons.length ? state.settings.removalReasons : Object.values(REASON_LABELS);
+  $('#reason-chips').innerHTML = reasons.map((r) => `<button type="button" data-reason="${esc(r)}">${esc(r)}</button>`).join('');
+  $('#reason-chips').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    removeReason = b.dataset.reason;
+    $('#reason-chips').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    const key = removeReason.toLowerCase();
+    form.querySelectorAll('[data-for]').forEach((d) => { d.hidden = d.dataset.for !== key; });
+    $('#btn-confirm-remove').disabled = false;
+    $('#btn-confirm-remove').textContent = `Mark as ${removeReason.toLowerCase()}`;
+  }));
+  form.querySelectorAll('[data-for]').forEach((d) => { d.hidden = true; });
+  $('#btn-confirm-remove').disabled = true;
+  $('#btn-confirm-remove').textContent = 'Remove item';
+  $('#remove-sheet').hidden = false;
+}
+const closeRemove = () => { $('#remove-sheet').hidden = true; };
+$('#btn-remove').addEventListener('click', openRemove);
+$('#btn-cancel-remove').addEventListener('click', closeRemove);
+$('#remove-sheet').addEventListener('click', (e) => { if (e.target.id === 'remove-sheet') closeRemove(); });
+
+$('#remove-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const it = state.editing;
+  if (!it || !removeReason) return;
+  const f = Object.fromEntries(new FormData(e.target).entries());
+  const key = removeReason.toLowerCase();
+  const removal = {
+    reason: removeReason,
+    date: f.date,
+    amount_recovered: key === 'sold' ? f.amount_recovered : '',
+    donation_value: key === 'donated' ? f.donation_value : '',
+    recipient_or_buyer: key === 'sold' ? f.recipient_sold : key === 'donated' ? f.recipient_donated : '',
+    notes: f.notes,
+  };
+  const btn = $('#btn-confirm-remove');
+  btn.disabled = true;
+  try {
+    await api('remove', { item_id: it.item_id, removal });
+    state.items = state.items.filter((x) => x.item_id !== it.item_id);
+    writeJSON(ITEMS_KEY, state.items);
+    closeRemove();
+    leaveEdit();
+    show('board');
+    renderBoard();
+    insightsExtra = null;
+    toast(`Marked as ${key}.`, { label: 'Undo', fn: () => restoreItem(it) });
+  } catch (err) {
+    toast(navigator.onLine ? 'Could not remove: ' + err.message : 'You are offline. Removing needs a connection.');
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+async function restoreItem(it) {
+  try {
+    const { item } = await api('restore', { item_id: it.item_id });
+    state.items.push(item);
+    writeJSON(ITEMS_KEY, state.items);
+    renderBoard();
+    insightsExtra = null;
+    toast('Restored to your closet.');
+  } catch (err) {
+    toast('Could not restore: ' + err.message);
+  }
+}
 
 // ---------- settings ----------
 
@@ -835,6 +948,7 @@ function show(view, keepEdit) {
   document.querySelectorAll('.view').forEach(v => { v.hidden = v.id !== 'view-' + view; });
   document.querySelectorAll('.tabbar button').forEach(b => b.classList.toggle('active', b.dataset.view === view));
   window.scrollTo(0, 0);
+  if (window.onShow) window.onShow(view);
 }
 document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
 $('#search').addEventListener('input', (e) => { state.query = e.target.value; renderBoard(); });
@@ -845,18 +959,516 @@ document.querySelectorAll('.filters button').forEach((b) => b.addEventListener('
 }));
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, action, ms) {
   const t = $('#toast');
-  t.textContent = msg;
+  $('#toast-text').textContent = msg;
+  const btn = $('#toast-action');
+  btn.hidden = !action;
+  btn.onclick = null;
+  if (action) {
+    btn.textContent = action.label;
+    btn.onclick = () => { t.hidden = true; action.fn(); };
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, ms || (action ? 7000 : 2500));
 }
+
+// ======================= Phase 2 =======================
+
+// ---------- sections ----------
+
+let sectionsOn = new Set();
+
+function knownSections() {
+  return uniqueSorted(state.items.flatMap((it) => splitList(it.sections)));
+}
+function renderSectionChips() {
+  const box = $('#section-chips');
+  if (!box) return;
+  const all = uniqueSorted([...knownSections(), ...sectionsOn]);
+  box.innerHTML = all.length
+    ? all.map((s) => `<button type="button" data-section="${esc(s)}" class="${sectionsOn.has(s) ? 'on' : ''}">${esc(s)}</button>`).join('')
+    : '<span class="opt">None yet. Add one below.</span>';
+  box.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    const v = b.dataset.section;
+    sectionsOn.has(v) ? sectionsOn.delete(v) : sectionsOn.add(v);
+    b.classList.toggle('on');
+  }));
+}
+function getSections() { return [...sectionsOn].join(', '); }
+function setSections(v) { sectionsOn = new Set(splitList(v)); renderSectionChips(); }
+function addSection() {
+  const input = $('#section-new');
+  const raw = input.value.replace(/,/g, ' ').trim().slice(0, 40);
+  if (!raw) return;
+  const existing = knownSections().find((s) => s.toLowerCase() === raw.toLowerCase());
+  sectionsOn.add(existing || raw);
+  input.value = '';
+  renderSectionChips();
+}
+$('#btn-section-add').addEventListener('click', addSection);
+$('#section-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addSection(); } });
+
+// ---------- wears + cost per wear ----------
+
+const money = (n) => '$' + (Math.round(n * 100) / 100).toFixed(2).replace(/\.00$/, '');
+const priceOf = (it) => Number(it.price_paid) || 0;
+const wearsOf = (id) => (state.wears[id] && state.wears[id].count) || 0;
+const todayStr = () => new Date().toLocaleDateString('en-CA');
+const niceDate = (d) => {
+  if (!d) return '';
+  const dt = new Date(d + 'T12:00:00');
+  return isNaN(dt) ? d : dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: dt.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+};
+function wearText(it) {
+  const w = state.wears[it.item_id];
+  const n = w ? w.count : 0;
+  const parts = [n ? `Worn ${n} time${n === 1 ? '' : 's'}` : 'Not worn yet'];
+  if (w && w.last) parts.push(`last ${niceDate(w.last)}`);
+  const p = priceOf(it);
+  if (p && n) parts.push(`${money(p / n)} per wear`);
+  else if (p) parts.push(`${money(p)} per wear after the first`);
+  return parts.join(' · ');
+}
+function showWearPanel(it) {
+  $('#wear-panel').hidden = false;
+  $('#wear-stats').textContent = wearText(it);
+  const worn = state.wears[it.item_id] && state.wears[it.item_id].last === todayStr();
+  $('#btn-wear').disabled = !!worn;
+  $('#btn-wear').textContent = worn ? 'Worn today ✓' : 'Wore it today';
+}
+async function logWear(itemIds, outfitId) {
+  const { wears } = await api('wear', { item_ids: itemIds, date: todayStr(), outfit_id: outfitId || '' });
+  Object.assign(state.wears, wears);
+  writeJSON('closet.wears', state.wears);
+}
+$('#btn-wear').addEventListener('click', async () => {
+  const it = state.editing;
+  if (!it) return;
+  const btn = $('#btn-wear');
+  btn.disabled = true;
+  try {
+    await logWear([it.item_id]);
+    showWearPanel(it);
+    toast('Logged a wear for today.');
+  } catch (e) {
+    btn.disabled = false;
+    toast(navigator.onLine ? 'Could not log it: ' + e.message : 'Logging wears needs a connection.');
+  }
+});
+
+// ---------- outfits ----------
+
+const itemById = (id) => state.items.find((it) => it.item_id === id);
+function miniTile(it) {
+  const el = document.createElement('div');
+  el.className = 'mini';
+  el.innerHTML = tileLabel(it);
+  tileSrc(it).then((src) => { if (src) el.innerHTML = `<img src="${src}" alt="">`; }).catch(() => {});
+  return el;
+}
+const stars = (n) => n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '';
+
+function renderOutfits() {
+  const list = $('#outfit-list');
+  list.innerHTML = '';
+  const outfits = [...state.outfits].sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
+  $('#outfits-empty').hidden = outfits.length > 0;
+  for (const o of outfits) {
+    const pieces = o.item_ids.map(itemById).filter(Boolean);
+    const card = document.createElement('div');
+    card.className = 'outfit-card';
+    const wornToday = pieces.length && pieces.every((p) => state.wears[p.item_id] && state.wears[p.item_id].last === todayStr());
+    card.innerHTML = `<h3>${esc(o.name || 'Untitled outfit')}</h3>
+      <div class="meta">${[stars(Number(o.rating)), esc(o.occasion), `${pieces.length} piece${pieces.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')}</div>
+      <div class="row"></div>
+      <div class="actions"><button type="button" class="secondary small" data-act="wear" ${wornToday ? 'disabled' : ''}>${wornToday ? 'Worn today ✓' : 'Wore this today'}</button><button type="button" class="secondary small" data-act="edit">Edit</button></div>`;
+    const row = card.querySelector('.row');
+    pieces.forEach((p) => row.appendChild(miniTile(p)));
+    if (pieces.length < o.item_ids.length) row.insertAdjacentHTML('beforeend', '<span class="note">Some pieces were removed from the closet.</span>');
+    card.querySelector('[data-act=edit]').onclick = () => openOutfit(o);
+    card.querySelector('[data-act=wear]').onclick = async (e) => {
+      if (!pieces.length) return;
+      e.target.disabled = true;
+      try {
+        await logWear(pieces.map((p) => p.item_id), o.outfit_id);
+        toast(`Logged ${pieces.length} pieces for today.`);
+        renderOutfits();
+      } catch (err) {
+        e.target.disabled = false;
+        toast(navigator.onLine ? 'Could not log it: ' + err.message : 'Logging wears needs a connection.');
+      }
+    };
+    list.appendChild(card);
+  }
+}
+
+let outfitDraft = null; // { outfit_id?, item_ids:Set, rating }
+function openOutfit(o) {
+  outfitDraft = { outfit_id: o ? o.outfit_id : '', item_ids: new Set(o ? o.item_ids.filter(itemById) : []), rating: o ? Number(o.rating) || 0 : 0 };
+  const f = $('#outfit-form');
+  f.reset();
+  f.name.value = o ? o.name || '' : '';
+  f.occasion.value = o ? o.occasion || '' : '';
+  $('#occasion-list').innerHTML = uniqueSorted(state.outfits.map((x) => x.occasion)).map((v) => `<option value="${esc(v)}">`).join('');
+  $('#outfit-title').textContent = o ? 'Edit outfit' : 'New outfit';
+  $('#btn-archive-outfit').hidden = !o;
+  paintStars();
+  renderPicker();
+  show('outfit');
+}
+function paintStars() {
+  $('#outfit-stars').querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) <= outfitDraft.rating));
+}
+$('#outfit-stars').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  const v = Number(b.dataset.v);
+  outfitDraft.rating = outfitDraft.rating === v ? 0 : v;
+  paintStars();
+}));
+function renderTray() {
+  const tray = $('#outfit-tray');
+  tray.innerHTML = '';
+  const chosen = [...outfitDraft.item_ids].map(itemById).filter(Boolean);
+  if (!chosen.length) tray.innerHTML = '<p class="status">Tap pieces below to add them.</p>';
+  chosen.forEach((it) => tray.appendChild(miniTile(it)));
+}
+function renderPicker() {
+  const box = $('#outfit-picker');
+  box.innerHTML = '';
+  const cats = [...state.settings.categories];
+  state.items.forEach((it) => { if (it.category && !cats.includes(it.category)) cats.push(it.category); });
+  for (const cat of cats) {
+    const list = state.items.filter((it) => it.category === cat);
+    if (!list.length) continue;
+    const col = document.createElement('div');
+    col.className = 'col';
+    col.innerHTML = `<h3>${esc(cat)}</h3>`;
+    for (const it of list) {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'tile' + (outfitDraft.item_ids.has(it.item_id) ? ' selected' : '');
+      tile.innerHTML = tileLabel(it);
+      tileSrc(it).then((src) => { if (src) tile.innerHTML = `<img src="${src}" alt="">`; }).catch(() => {});
+      tile.onclick = () => {
+        outfitDraft.item_ids.has(it.item_id) ? outfitDraft.item_ids.delete(it.item_id) : outfitDraft.item_ids.add(it.item_id);
+        tile.classList.toggle('selected');
+        renderTray();
+      };
+      col.appendChild(tile);
+    }
+    box.appendChild(col);
+  }
+  renderTray();
+}
+$('#btn-new-outfit').addEventListener('click', () => openOutfit(null));
+$('#btn-cancel-outfit').addEventListener('click', () => show('outfits'));
+$('#outfit-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (outfitDraft.item_ids.size < 2) return toast('Pick at least two pieces.');
+  const f = e.target;
+  const btn = $('#btn-save-outfit');
+  btn.disabled = true;
+  try {
+    const { outfit } = await api('outfit', { outfit: {
+      outfit_id: outfitDraft.outfit_id || undefined,
+      name: f.name.value.trim(), occasion: f.occasion.value.trim(),
+      rating: outfitDraft.rating || '', item_ids: [...outfitDraft.item_ids],
+    } });
+    state.outfits = state.outfits.filter((o) => o.outfit_id !== outfit.outfit_id).concat(outfit);
+    writeJSON('closet.outfits', state.outfits);
+    toast('Outfit saved.');
+    show('outfits');
+  } catch (err) {
+    toast(navigator.onLine ? 'Could not save: ' + err.message : 'Saving outfits needs a connection.');
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('#btn-archive-outfit').addEventListener('click', async () => {
+  if (!outfitDraft.outfit_id) return;
+  if (!confirm('Delete this outfit? The pieces stay in your closet.')) return;
+  try {
+    await api('outfit', { outfit: { outfit_id: outfitDraft.outfit_id, archive: true } });
+    state.outfits = state.outfits.filter((o) => o.outfit_id !== outfitDraft.outfit_id);
+    writeJSON('closet.outfits', state.outfits);
+    toast('Outfit deleted.');
+    show('outfits');
+  } catch (err) {
+    toast('Could not delete: ' + err.message);
+  }
+});
+
+// ---------- insights ----------
+
+const SWATCH = {
+  black: '#111', white: '#fff', cream: '#f3ead8', gray: '#9a9a9a', grey: '#9a9a9a', charcoal: '#444', navy: '#1f2a44',
+  blue: '#2f6fd6', 'light blue': '#9cc3ec', green: '#3a8d4c', olive: '#6b6b2f', brown: '#7a4a2a', tan: '#c8a77a',
+  beige: '#e2d3b5', red: '#c8312b', burgundy: '#6d1f2c', pink: '#efa3bd', purple: '#7b4fa0', yellow: '#f2cf3b',
+  orange: '#ee8a2b', denim: '#4f6d8f', metallic: 'linear-gradient(135deg,#ddd,#888,#eee)',
+  multicolor: 'conic-gradient(#c8312b,#f2cf3b,#3a8d4c,#2f6fd6,#7b4fa0,#c8312b)',
+};
+let insightsExtra = null;
+
+function countBy(list, key) {
+  const m = new Map();
+  list.forEach((it) => { const k = String(it[key] || '').trim(); if (k) m.set(k, (m.get(k) || 0) + 1); });
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+function bars(entries, max, swatch) {
+  const top = entries[0] ? entries[0][1] : 1;
+  return entries.slice(0, max).map(([k, n]) =>
+    `<div class="bar"><span class="lab">${swatch ? `<i class="sw" style="background:${SWATCH[k.toLowerCase()] || '#ccc'}"></i>` : ''}${esc(k)}</span><span class="track"><span class="fill" style="width:${Math.max(4, (n / top) * 100)}%"></span></span><span class="n">${n}</span></div>`).join('');
+}
+function itemRow(it, right) {
+  const row = document.createElement('div');
+  row.className = 'list-row';
+  row.appendChild(miniTile(it));
+  row.insertAdjacentHTML('beforeend', `<span class="grow">${esc([it.brand, it.subcategory || it.category].filter(Boolean).join(' '))}</span><span class="val">${esc(right)}</span>`);
+  row.onclick = () => openEdit(it);
+  return row;
+}
+
+async function renderInsights() {
+  const box = $('#insights');
+  const items = state.items;
+  if (!items.length) { box.innerHTML = '<p class="empty">Add a few items and your insights show up here.</p>'; return; }
+  const spent = items.reduce((s, it) => s + priceOf(it), 0);
+  const priced = items.filter((it) => priceOf(it));
+  const totalWears = items.reduce((s, it) => s + wearsOf(it.item_id), 0);
+  const cats = countBy(items, 'category');
+  const has = (c) => items.filter((it) => it.category === c).length;
+  const tops = has('Tops') + has('Sweaters'), bottoms = has('Bottoms'), shoes = has('Shoes');
+  const combos = tops * bottoms * Math.max(shoes, 1);
+
+  box.innerHTML = `<div class="ins">
+    <div class="cards">
+      <div class="card"><b>${items.length}</b><span>items</span></div>
+      <div class="card"><b>${money(spent)}</b><span>spent${priced.length < items.length ? ` (${priced.length} priced)` : ''}</span></div>
+      <div class="card"><b>${priced.length ? money(spent / priced.length) : '–'}</b><span>average price</span></div>
+      <div class="card"><b>${totalWears}</b><span>wears logged</span></div>
+    </div>
+    <h3>Most common colors</h3>${bars(countBy(items, 'color_primary'), 8, true) || '<p class="note">Add colors to see this.</p>'}
+    <h3>By category</h3>${bars(cats, 12)}
+    <h3>Top brands</h3>${bars(countBy(items, 'brand'), 6) || '<p class="note">Add brands to see this.</p>'}
+    <h3>Outfit options</h3>
+    <p class="note">${combos ? `You can make about <b>${combos.toLocaleString()}</b> top + bottom${shoes ? ' + shoes' : ''} combinations.` : 'Add tops and bottoms to see combinations.'} ${state.outfits.length} saved outfit${state.outfits.length === 1 ? '' : 's'}.</p>
+    <h3>Best value (cost per wear)</h3><div id="ins-value"></div>
+    <h3>Most worn</h3><div id="ins-worn"></div>
+    <h3>Never worn</h3><div id="ins-never"></div>
+    <h3>Cleared out</h3><div id="ins-removed"><p class="note">Loading…</p></div>
+  </div>`;
+
+  const value = items.filter((it) => priceOf(it) && wearsOf(it.item_id))
+    .map((it) => [it, priceOf(it) / wearsOf(it.item_id)]).sort((a, b) => a[1] - b[1]).slice(0, 5);
+  const v = $('#ins-value');
+  if (value.length) value.forEach(([it, cpw]) => v.appendChild(itemRow(it, money(cpw) + '/wear')));
+  else v.innerHTML = '<p class="note">Log wears on items that have a price to see this.</p>';
+
+  const worn = items.filter((it) => wearsOf(it.item_id)).sort((a, b) => wearsOf(b.item_id) - wearsOf(a.item_id)).slice(0, 5);
+  const w = $('#ins-worn');
+  if (worn.length) worn.forEach((it) => w.appendChild(itemRow(it, wearsOf(it.item_id) + '×')));
+  else w.innerHTML = '<p class="note">Tap "Wore it today" on an item, or on an outfit, to start.</p>';
+
+  const never = items.filter((it) => !wearsOf(it.item_id));
+  const nv = $('#ins-never');
+  nv.innerHTML = `<p class="note">${never.length} of ${items.length} items have no wears logged.</p>`;
+  never.sort((a, b) => priceOf(b) - priceOf(a)).slice(0, 5).forEach((it) => nv.appendChild(itemRow(it, priceOf(it) ? money(priceOf(it)) : '')));
+
+  try {
+    if (!insightsExtra) insightsExtra = await api('insights');
+    const { removed, removals } = insightsExtra;
+    const r = $('#ins-removed');
+    if (!removed.length) { r.innerHTML = '<p class="note">Nothing removed yet.</p>'; return; }
+    const recovered = removals.filter((x) => String(x.reason).toLowerCase() === 'sold').reduce((s, x) => s + (Number(x.amount_recovered) || 0), 0);
+    const donated = removals.filter((x) => String(x.reason).toLowerCase() === 'donated').reduce((s, x) => s + (Number(x.donation_value) || 0), 0);
+    const removedSpent = removed.reduce((s, it) => s + priceOf(it), 0);
+    r.innerHTML = bars(countBy(removed.map((it) => ({ s: it.status.charAt(0).toUpperCase() + it.status.slice(1) })), 's'), 4)
+      + `<p class="note">Recovered ${money(recovered)} from sales${donated ? ` and ${money(donated)} in donation value` : ''}${removedSpent ? `, against ${money(removedSpent)} originally paid` : ''}.</p>`;
+  } catch (e) {
+    $('#ins-removed').innerHTML = '<p class="note">Connect to see removed items.</p>';
+  }
+}
+
+// ---------- import orders from email ----------
+
+const MULTI_BRAND = /amazon|nordstrom|macy|target|walmart|zappos|asos|kohl|saks|bloomingdale|ssense|farfetch|shopbop|rei\b|dick'?s|foot ?locker|dsw|tj ?maxx|marshalls|costco|ebay|etsy|poshmark|mercari|revolve|zalando|jcpenney|belk|dillard|neiman|lands.?end|finish line|journeys|famous footwear|backcountry|moosejaw|end clothing|mr ?porter|net-a-porter|thredup|depop|grailed/i;
+const CAT_WORDS = [
+  ['Shoes', /\b(shoes?|sneakers?|boots?|loafers?|sandals?|slippers?|trainers?|clogs?|heels|flats|oxfords?|derby|mules?|slides?)\b/i],
+  ['Outerwear', /\b(jacket|coat|parka|puffer|anorak|windbreaker|vest|gilet|peacoat|trench|shacket|overshirt)\b/i],
+  ['Suits & Blazers', /\b(blazer|suit|sport coat|tuxedo)\b/i],
+  ['Sweaters', /\b(sweater|cardigan|hoodie|sweatshirt|pullover|crewneck|quarter.?zip|half.?zip|fleece|knit)\b/i],
+  ['Dresses', /\b(dress|jumpsuit|romper)\b/i],
+  ['Sleepwear & Loungewear', /\b(pajamas?|pyjamas?|sleep|lounge|robe)\b/i],
+  ['Activewear', /\b(running|athletic|training|gym|workout|performance|yoga|compression)\b/i],
+  ['Bottoms', /\b(pants?|jeans?|chinos?|trousers?|shorts|joggers?|sweatpants|skirts?|leggings?|denim)\b/i],
+  ['Bags', /\b(bag|backpack|tote|duffel|wallet|purse|crossbody)\b/i],
+  ['Accessories', /\b(hat|cap|beanie|belt|scarf|gloves?|socks?|tie|bow tie|sunglasses|watch|bracelet|necklace|underwear|boxers?|briefs)\b/i],
+  ['Tops', /\b(t-?shirt|tee|shirt|polo|henley|tank|top|blouse|oxford|flannel|button.?down|jersey)\b/i],
+];
+const SUBTYPE = /\b(t-?shirt|tee|polo|henley|tank|blouse|oxford|flannel|shirt|sweater|cardigan|hoodie|sweatshirt|pullover|jacket|coat|parka|vest|blazer|jeans|chinos?|pants|trousers|shorts|joggers|sweatpants|skirt|leggings|dress|sneakers?|boots?|loafers?|sandals?|slippers?|shoes?|socks|hat|cap|beanie|belt|scarf|gloves|backpack|bag|underwear|boxers?|briefs|pajamas)\b/i;
+const SIZE_WORDS = { 'extra small': 'XS', 'x-small': 'XS', xsmall: 'XS', small: 'S', medium: 'M', large: 'L', 'extra large': 'XL', 'x-large': 'XL', xlarge: 'XL', 'xx-large': 'XXL', xxl: 'XXL' };
+
+function guessCategory(name) {
+  const hit = CAT_WORDS.find(([cat, re]) => re.test(name) && state.settings.categories.includes(cat));
+  return hit ? hit[0] : '';
+}
+function normSize(s) {
+  const t = String(s || '').trim();
+  const w = SIZE_WORDS[t.toLowerCase()];
+  if (w) return w;
+  return SIZES.includes(t.toUpperCase()) ? t.toUpperCase() : t;
+}
+const titleCase = (s) => String(s || '').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+let importOrders = [];
+$('#btn-open-import').addEventListener('click', () => {
+  if (!state.config) return toast('Connect your closet first.');
+  show('import');
+});
+$('#btn-import-back').addEventListener('click', () => show('settings'));
+$('#btn-scan-orders').addEventListener('click', async () => {
+  const status = $('#import-status');
+  const btn = $('#btn-scan-orders');
+  btn.disabled = true;
+  $('#import-results').innerHTML = '';
+  $('#btn-import-add').hidden = true;
+  status.textContent = 'Searching your email for clothing orders… this can take up to a minute.';
+  try {
+    const { orders } = await api('scanOrders', { days: Number($('#import-days').value) });
+    importOrders = orders;
+    renderImport();
+    status.textContent = orders.length
+      ? `Found ${orders.reduce((n, o) => n + o.items.length, 0)} items in ${orders.length} order emails. Uncheck anything that isn't yours to keep.`
+      : 'No new clothing orders found. Orders you already imported or skipped are not shown again.';
+  } catch (e) {
+    status.textContent = /gmail|permission|authoriz/i.test(e.message)
+      ? 'The script needs permission to read email. In Apps Script, run testSetup again and allow Gmail access, then deploy a new version.'
+      : 'Search failed: ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function renderImport() {
+  const box = $('#import-results');
+  box.innerHTML = '';
+  const catOpts = (sel) => '<option value="">Pick a category</option>' + state.settings.categories.map((c) => `<option ${c === sel ? 'selected' : ''}>${esc(c)}</option>`).join('');
+  importOrders.forEach((o, oi) => {
+    const card = document.createElement('div');
+    card.className = 'order';
+    card.innerHTML = `<h3>${esc(o.store || 'Order')}</h3><div class="meta">${esc(niceDate(o.date))} · ${esc(o.subject)}</div>`;
+    o.items.forEach((it, ii) => {
+      it._cat = it._cat ?? guessCategory(it.name);
+      it._on = it._on ?? true;
+      const row = document.createElement('div');
+      row.className = 'imp';
+      row.innerHTML = `<input type="checkbox" ${it._on ? 'checked' : ''} aria-label="Add this item">
+        <div><div class="nm">${esc(it.name)}</div>
+        <div class="dt">${esc([it.color && 'Color ' + it.color, it.size && 'Size ' + it.size, it.price && '$' + it.price, it.qty > 1 && 'Qty ' + it.qty].filter(Boolean).join(' · '))}</div>
+        <select aria-label="Category">${catOpts(it._cat)}</select></div>`;
+      row.querySelector('input').onchange = (e) => { it._on = e.target.checked; updateImportButton(); };
+      row.querySelector('select').onchange = (e) => { it._cat = e.target.value; updateImportButton(); };
+      card.appendChild(row);
+    });
+    const skip = document.createElement('button');
+    skip.type = 'button';
+    skip.className = 'link skip';
+    skip.textContent = 'Not clothing, hide this order';
+    skip.onclick = async () => {
+      try { await api('markImported', { message_ids: [o.message_id] }); } catch {}
+      importOrders.splice(oi, 1);
+      renderImport();
+    };
+    card.appendChild(skip);
+    box.appendChild(card);
+  });
+  updateImportButton();
+}
+function updateImportButton() {
+  const chosen = importOrders.flatMap((o) => o.items.filter((it) => it._on));
+  const missingCat = chosen.filter((it) => !it._cat).length;
+  const btn = $('#btn-import-add');
+  btn.hidden = !importOrders.length;
+  btn.disabled = !chosen.length || missingCat > 0;
+  btn.textContent = missingCat ? `Pick a category for ${missingCat} item${missingCat === 1 ? '' : 's'}` : `Add ${chosen.length} item${chosen.length === 1 ? '' : 's'}`;
+}
+$('#btn-import-add').addEventListener('click', async () => {
+  const btn = $('#btn-import-add');
+  btn.disabled = true;
+  let added = 0;
+  const done = [];
+  for (const o of importOrders) {
+    for (const it of o.items.filter((x) => x._on && x._cat)) {
+      const color = matchColor(it.color);
+      const sub = (it.name.match(SUBTYPE) || [''])[0];
+      const fields = {
+        category: it._cat,
+        subcategory: sub ? titleCase(sub).replace(/^T-?shirt$|^Tee$/i, 'T-shirt') : '',
+        brand: MULTI_BRAND.test(o.store) ? '' : o.store,
+        store: o.store,
+        color_primary: color,
+        size: normSize(it.size),
+        price_paid: it.price ? Number(it.price) : '',
+        purchase_date: o.date,
+        notes: [it.name, it.color && !color ? `Color: ${it.color}` : '', it.qty > 1 ? `Bought ${it.qty}` : ''].filter(Boolean).join(' · '),
+      };
+      await db.put('queue', { item: { item_id: crypto.randomUUID(), ...fields }, tile: null, original: null });
+      added++;
+    }
+    done.push(o.message_id);
+  }
+  try { await api('markImported', { message_ids: done }); } catch {}
+  importOrders = [];
+  $('#import-results').innerHTML = '';
+  btn.hidden = true;
+  $('#import-status').textContent = '';
+  toast(`Added ${added} items. They show under Needs details until they have photos.`);
+  show('board');
+  flushQueue();
+  fillPicks();
+});
+
+// ---------- view hooks ----------
+
+window.onShow = (view) => {
+  if (view === 'outfits') renderOutfits();
+  if (view === 'insights') renderInsights();
+};
+window.onDataChanged = () => {
+  insightsExtra = null;
+  if (!$('#view-outfits').hidden) renderOutfits();
+  if (!$('#view-insights').hidden) renderInsights();
+};
 
 // ---------- start ----------
 
 window.addEventListener('online', flushQueue);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then((reg) => reg.update())
+    .catch(() => {});
+  // When a new version takes over, reload once so the new code runs.
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded || !navigator.serviceWorker.controller) return;
+    reloaded = true;
+    location.reload();
+  });
+}
+document.getElementById('app-version').textContent = 'App version ' + APP_VERSION;
+
+// Settings: force-refresh the app code (keeps your connection and closet data).
+$('#btn-force-update').addEventListener('click', async () => {
+  $('#btn-force-update').disabled = true;
+  try {
+    const regs = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : [];
+    await Promise.all(regs.map((r) => r.unregister()));
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((k) => k.startsWith('closet-v')).map((k) => caches.delete(k)));
+  } catch {}
+  location.replace(location.pathname + '?v=' + Date.now());
+});
 
 fillPickers();
 if (state.config) {
