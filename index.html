@@ -22,13 +22,14 @@
     <!-- Board -->
     <section id="view-board" class="view">
       <input id="search" type="search" class="search" placeholder="Search brand, color, type, store…" autocomplete="off">
+      <select id="cat-pick" class="cat-pick" aria-label="Category"></select>
       <div class="filters">
         <button type="button" data-filter="all" class="on">All <span id="count-all"></span></button>
         <button type="button" data-filter="needs">Needs details <span id="count-needs"></span></button>
       </div>
       <div id="section-filters" class="filters scroll" hidden></div>
       <p id="board-empty" class="empty" hidden>No items yet. Tap + to add your first piece.</p>
-      <div id="board" class="board"></div>
+      <div id="board" class="sections"></div>
     </section>
 
     <!-- Add item -->

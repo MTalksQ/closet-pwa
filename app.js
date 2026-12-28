@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2026-12-27.6';
+const APP_VERSION = '2026-12-27.7';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -42,6 +42,7 @@ const state = {
   wears: readJSON('closet.wears', {}),
   outfits: readJSON('closet.outfits', []),
   section: '',
+  boardCat: localStorage.getItem('closet.boardCat') || '',
   settings: readJSON(SETTINGS_KEY, DEFAULT_SETTINGS),
   photo: null, // { tile, original, cutTile, plainTile, mode } as {mime, base64}
   options: readJSON(OPTS_KEY, { cutout: true }),
@@ -248,25 +249,42 @@ async function renderBoard() {
   const cats = [...state.settings.categories];
   all.forEach(it => { if (it.category && !cats.includes(it.category)) cats.push(it.category); });
 
+  // Category picker: "All categories" stacks every section; picking one shows just that section.
+  const pick = $('#cat-pick');
+  const counts = Object.fromEntries(cats.map((c) => [c, shown.filter((it) => it.category === c).length]));
+  const withItems = cats.filter((c) => all.some((it) => it.category === c));
+  if (state.boardCat && !withItems.includes(state.boardCat)) state.boardCat = '';
+  pick.innerHTML = `<option value="">All categories (${shown.length})</option>`
+    + withItems.map((c) => `<option value="${esc(c)}">${esc(c)} (${counts[c]})</option>`).join('');
+  pick.value = state.boardCat;
+  pick.hidden = !withItems.length;
+
   for (const cat of cats) {
+    if (state.boardCat && cat !== state.boardCat) continue;
     const list = shown.filter(it => it.category === cat);
     if (!list.length) continue;
-    const col = document.createElement('div');
-    col.className = 'col';
-    col.innerHTML = `<h3>${esc(cat)} <span>${list.length}</span></h3>`;
+    const sec = document.createElement('section');
+    sec.className = 'cat-section';
+    sec.innerHTML = `<h3>${esc(cat)} <span>${list.length}</span></h3>`;
+    const grid = document.createElement('div');
+    grid.className = 'cat-grid';
     for (const it of list) {
       const tile = document.createElement('button');
       tile.className = 'tile' + (it._pending ? ' pending' : '');
       tile.setAttribute('aria-label', [it.color_primary, it.brand, it.category].filter(Boolean).join(' '));
       tile.onclick = () => it._pending ? toast('Still uploading. You can edit it in a moment.') : openEdit(it);
-      col.appendChild(tile);
+      grid.appendChild(tile);
       const dot = needsDetails(it) ? '<i class="dot" title="Needs details"></i>' : '';
       tile.innerHTML = tileLabel(it) + dot;
       tileSrc(it).then(src => {
         if (src) tile.innerHTML = `<img src="${src}" alt="">${dot}`;
       }).catch(() => {});
     }
-    board.appendChild(col);
+    sec.appendChild(grid);
+    board.appendChild(sec);
+  }
+  if (state.boardCat && shown.length && !board.children.length) {
+    board.innerHTML = `<p class="empty">No ${esc(state.boardCat)} match. Try All categories.</p>`;
   }
 }
 
@@ -951,6 +969,12 @@ function show(view, keepEdit) {
   if (window.onShow) window.onShow(view);
 }
 document.querySelectorAll('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.view)));
+$('#cat-pick').addEventListener('change', (e) => {
+  state.boardCat = e.target.value;
+  try { localStorage.setItem('closet.boardCat', state.boardCat); } catch {}
+  renderBoard();
+  window.scrollTo(0, 0);
+});
 $('#search').addEventListener('input', (e) => { state.query = e.target.value; renderBoard(); });
 document.querySelectorAll('.filters button').forEach((b) => b.addEventListener('click', () => {
   state.filter = b.dataset.filter;

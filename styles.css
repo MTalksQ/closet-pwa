@@ -179,3 +179,12 @@ button.secondary.small { width: auto; padding: 8px 14px; font-size: 14px; }
 .order .skip { margin-top: 6px; }
 .pick-head.first { margin-top: 0; }
 #outfit-form { margin-top: 18px; }
+
+/* Closet board: one section per category, picked from a dropdown */
+.cat-pick { margin: 0 0 10px; font-weight: 600; }
+.sections { padding-bottom: 8px; }
+.cat-section { margin-bottom: 18px; }
+.cat-section h3 { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; margin: 0 0 10px; color: var(--ink); font-weight: 600; }
+.cat-section h3 span { color: var(--quiet); font-weight: 400; }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, 104px); justify-content: space-between; row-gap: 8px; }
+.cat-grid .tile { margin-bottom: 0; }
