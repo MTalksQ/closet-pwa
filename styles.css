@@ -4,6 +4,9 @@
   --line: #e5e5ea;
   --bg: #ffffff;
   --accent: #1c1c1e;
+  --tile: 104px;
+  --surface: #ffffff;
+  --surface2: #f2f2f7;
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   color: var(--ink);
   background: var(--bg);
@@ -27,10 +30,10 @@ h2 { font-size: 18px; margin: 0 0 12px; }
 
 /* Board: one column per category, scrolls sideways */
 .board { display: flex; gap: 16px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; }
-.col { flex: 0 0 104px; scroll-snap-align: start; }
+.col { flex: 0 0 var(--tile); scroll-snap-align: start; }
 .col h3 { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; text-align: center; margin: 0 0 8px; color: var(--ink); font-weight: 600; }
 .col h3 span { color: var(--quiet); font-weight: 400; }
-.tile { width: 104px; height: 104px; margin-bottom: 8px; background: #fff; border: 1px solid var(--line); border-radius: 8px; display: grid; place-items: center; overflow: hidden; }
+.tile { width: var(--tile); height: var(--tile); margin-bottom: 8px; background: #fff; border: 1px solid var(--line); border-radius: 8px; display: grid; place-items: center; overflow: hidden; }
 .tile img { width: 100%; height: 100%; object-fit: contain; }
 .tile.pending { border-style: dashed; }
 
@@ -91,13 +94,13 @@ details[open] summary { margin-bottom: 8px; }
 .field-label { display: block; font-size: 13px; color: var(--quiet); margin-bottom: 6px; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
 .chips button { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 18px; padding: 8px 14px; font-size: 14px; }
-.chips button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.chips button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.link.center { display: block; margin: 10px auto 0; }
 
 /* Board filters */
 .filters { display: flex; gap: 8px; margin-bottom: 14px; }
 .filters button { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 18px; padding: 7px 14px; font-size: 13px; }
-.filters button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.filters button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .filters span { opacity: .6; }
 .tile { position: relative; }
 .tile .dot { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: #ff9500; }
@@ -158,7 +161,7 @@ button.secondary.small { width: auto; padding: 8px 14px; font-size: 14px; }
 .ins h3 { font-size: 15px; margin: 22px 0 10px; }
 .bar { display: grid; grid-template-columns: 96px 1fr 34px; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; }
 .bar .track { display: block; height: 10px; background: #f2f2f7; border-radius: 5px; overflow: hidden; }
-.bar .fill { display: block; height: 100%; background: var(--ink); border-radius: 5px; }
+.bar .fill { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
 .bar .n { text-align: right; color: var(--quiet); }
 .bar .lab { display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sw { flex: 0 0 12px; width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); }
@@ -186,7 +189,7 @@ button.secondary.small { width: auto; padding: 8px 14px; font-size: 14px; }
 .cat-section { margin-bottom: 18px; }
 .cat-section h3 { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; margin: 0 0 10px; color: var(--ink); font-weight: 600; }
 .cat-section h3 span { color: var(--quiet); font-weight: 400; }
-.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, 104px); justify-content: space-between; row-gap: 8px; }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, var(--tile)); justify-content: space-between; row-gap: 8px; }
 .cat-grid .tile { margin-bottom: 0; }
 .spaced-btn { margin-top: 22px; }
 button.danger { margin-top: 10px; }
@@ -223,3 +226,41 @@ a.secondary { display: inline-block; padding: 8px 14px; font-size: 14px; font-we
 .gap-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #f2f2f7; font-size: 14px; }
 .ins-select { width: auto; margin: 0 0 8px; padding: 6px 8px; font-size: 13px; }
 .small-primary { width: auto; flex: 1; padding: 8px 14px; font-size: 14px; border-radius: 10px; }
+
+
+/* Suggest a change */
+.suggest-box textarea { min-height: 70px; }
+.suggest-row { display: flex; gap: 8px; margin-top: 8px; }
+.suggest-row .mic { flex: 0 0 52px; font-size: 20px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.suggest-row .mic.listening { background: #ff3b30; border-color: #ff3b30; color: #fff; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .6; } }
+.suggest-row .primary { flex: 1; }
+.preview { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin: 10px 0; font-size: 14px; }
+.preview h4 { margin: 0 0 6px; font-size: 13px; }
+.preview ul { margin: 0 0 10px; padding-left: 18px; }
+.preview li { margin: 3px 0; }
+.preview .later { color: var(--quiet); }
+.examples { font-size: 12px; color: var(--quiet); margin: 6px 0 0; line-height: 1.5; }
+
+/* Dark theme (a user customization) */
+:root[data-theme=dark] { --ink: #f2f2f7; --quiet: #98989f; --line: #38383a; --bg: #000; --surface: #1c1c1e; --surface2: #2c2c2e; color-scheme: dark; }
+:root[data-theme=dark][data-accent-default] { --accent: #f2f2f7; }
+:root[data-theme=dark] body { background: #000; }
+:root[data-theme=dark] .topbar, :root[data-theme=dark] .tabbar { background: rgba(18,18,18,.96); }
+:root[data-theme=dark] input, :root[data-theme=dark] select, :root[data-theme=dark] textarea,
+:root[data-theme=dark] button.secondary, :root[data-theme=dark] a.secondary, :root[data-theme=dark] .chips button, :root[data-theme=dark] .filters button,
+:root[data-theme=dark] .sheet-card, :root[data-theme=dark] button.danger { background: var(--surface); color: var(--ink); }
+:root[data-theme=dark][data-accent-default] .chips button.on, :root[data-theme=dark][data-accent-default] .filters button.on { color: #000; }
+/* Tiles stay white in dark mode (photos are on white), so keep their text dark. */
+:root[data-theme=dark] .tile, :root[data-theme=dark] .mini { border-color: #3a3a3c; }
+:root[data-theme=dark] .tile-label { color: #6e6e73; }
+:root[data-theme=dark] .tile-label b { color: #1c1c1e; }
+:root[data-theme=dark] .picker .tile.selected { outline-color: var(--accent); }
+:root[data-theme=dark] .picker .tile.selected::after { color: #1c1c1e; }
+:root[data-theme=dark][data-accent-default] button.primary, :root[data-theme=dark][data-accent-default] .tabbar button.add { color: #000; }
+:root[data-theme=dark] .seg, :root[data-theme=dark] .search, :root[data-theme=dark] .card, :root[data-theme=dark] .wear-panel, :root[data-theme=dark] .bar .track { background: var(--surface2); border-color: var(--surface2); }
+:root[data-theme=dark] .seg button.on { background: var(--surface); }
+:root[data-theme=dark] .busy { background: rgba(0,0,0,.75); }
+:root[data-theme=dark] .toast { background: #2c2c2e; }
+:root[data-theme=dark] .filters button.on, :root[data-theme=dark] .chips button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+:root[data-theme=dark][data-accent-default] .filters button.on, :root[data-theme=dark][data-accent-default] .chips button.on { color: #000; }

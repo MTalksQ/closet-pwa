@@ -249,6 +249,20 @@
       </form>
       <p id="settings-status" class="status"></p>
 
+      <div class="suggest-box">
+        <h2 class="spaced">Suggest a change</h2>
+        <p class="status">Type it or say it. Simple changes happen right away; bigger ideas are emailed to <span class="maintainer">Max</span> to build.</p>
+        <textarea id="suggest-text" rows="3" placeholder="For example: add a Swimwear category, dark mode, bigger pictures"></textarea>
+        <div class="suggest-row">
+          <button type="button" id="btn-mic" class="mic" aria-label="Speak your suggestion" hidden>🎤</button>
+          <button type="button" id="btn-suggest" class="primary">Send suggestion</button>
+        </div>
+        <p id="mic-hint" class="examples" hidden>To talk instead of type, tap the 🎤 on your keyboard.</p>
+        <div id="suggest-preview"></div>
+        <p class="examples">Things that change right away: add or remove a category or color · move a category to the top · rename the app · dark or light mode · bigger or smaller pictures · open to Outfits or Insights · sort by newest, brand, color or price · °C or °F · hide or show Today, Trips, Wishlist or Declutter · button color.</p>
+      </div>
+
+
       <h2 class="spaced">Import</h2>
       <button type="button" id="btn-open-import" class="secondary">Import orders from email</button>
       <p class="status">Finds clothing orders in this closet owner's Gmail and lets you pick what to add.</p>

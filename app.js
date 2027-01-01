@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2026-12-27.8';
+const APP_VERSION = '2026-12-30.1';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -263,7 +263,7 @@ async function renderBoard() {
 
   for (const cat of cats) {
     if (state.boardCat && cat !== state.boardCat) continue;
-    const list = shown.filter(it => it.category === cat);
+    const list = sortItems(shown.filter(it => it.category === cat));
     if (!list.length) continue;
     const sec = document.createElement('section');
     sec.className = 'cat-section';
@@ -328,6 +328,7 @@ async function refresh() {
     writeJSON('closet.outfits', state.outfits);
     writeJSON(SETTINGS_KEY, state.settings);
     writeJSON(ITEMS_KEY, state.items);
+    applyPrefs();
     fillPickers();
     setSync('Up to date');
   } catch (e) {
@@ -1324,7 +1325,7 @@ async function renderInsights() {
     <h3>Best value (cost per wear)</h3><div id="ins-value"></div>
     <h3>Most worn</h3><div id="ins-worn"></div>
     <h3>Never worn</h3><div id="ins-never"></div>
-    <h3>Declutter ideas</h3><div id="ins-declutter"></div>
+    ${prefHidden('declutter') ? '' : '<h3>Declutter ideas</h3><div id="ins-declutter"></div>'}
     <h3>Cleared out</h3><div id="ins-removed"><p class="note">Loading…</p></div>
   </div>`;
 
@@ -1344,7 +1345,7 @@ async function renderInsights() {
   nv.innerHTML = `<p class="note">${never.length} of ${items.length} items have no wears logged.</p>`;
   never.sort((a, b) => priceOf(b) - priceOf(a)).slice(0, 5).forEach((it) => nv.appendChild(itemRow(it, priceOf(it) ? money(priceOf(it)) : '')));
 
-  renderDeclutter($('#ins-declutter'));
+  if (!prefHidden('declutter')) renderDeclutter($('#ins-declutter'));
 
   try {
     if (!insightsExtra) insightsExtra = await api('insights');
@@ -1557,7 +1558,7 @@ async function loadWeather(ask) {
 function renderWeather() {
   const box = $('#weather');
   if (weather && Date.now() - weather.at < 6 * 60 * 60 * 1000) {
-    box.innerHTML = `<div><b>${weather.now}°F</b> ${esc(WX_CODES[weather.code] || '')}<div class="note">High ${weather.hi}° · Low ${weather.lo}°${weather.rain >= 30 ? ` · ${weather.rain}% chance of rain or snow` : ''}</div></div>`;
+    box.innerHTML = `<div><b>${deg(weather.now)}${unit()}</b> ${esc(WX_CODES[weather.code] || '')}<div class="note">High ${deg(weather.hi)}° · Low ${deg(weather.lo)}°${weather.rain >= 30 ? ` · ${weather.rain}% chance of rain or snow` : ''}</div></div>`;
   } else {
     box.innerHTML = `<p class="note">Suggestions use the season (${seasonNow()}). Add the weather for better picks.</p><button type="button" class="secondary small" id="btn-weather">Use my location</button>`;
     $('#btn-weather').onclick = async () => {
@@ -2009,6 +2010,266 @@ window.onDataChanged = () => {
   if (!$('#view-insights').hidden) window.onShow('insights');
 };
 
+// ======================= User customizations + suggestions =======================
+
+const MAINTAINER = 'Max';
+const TILE_SIZES = { small: '80px', medium: '104px', large: '164px' };
+const ACCENTS = {
+  black: '#1c1c1e', navy: '#1f2a44', blue: '#2f6fd6', 'light blue': '#4a9be0', teal: '#178a86', green: '#2f7d4a',
+  olive: '#5f6b2f', red: '#c8312b', burgundy: '#6d1f2c', pink: '#d9578a', purple: '#7b4fa0', orange: '#e07b24',
+  brown: '#7a4a2a', gold: '#b8892b', gray: '#636366', grey: '#636366',
+  'dark blue': '#1f3a7a', 'dark green': '#1f5a35', 'light pink': '#e48aa8', lavender: '#8e7cc3', mint: '#3aa889', coral: '#e8664f',
+};
+const FEATURES = { today: 'Today', trips: 'Trips', wishlist: 'Wishlist', declutter: 'Declutter ideas' };
+const TAB_NAMES = { closet: 'board', board: 'board', outfits: 'outfits', outfit: 'outfits', today: 'outfits', insights: 'insights', wishlist: 'insights', add: 'add', camera: 'add' };
+
+const prefs = () => (state.settings && state.settings.prefs) || {};
+const prefHidden = (f) => (prefs().hide || []).includes(f);
+const deg = (f) => prefs().tempUnit === 'C' ? Math.round((f - 32) * 5 / 9) : f;
+const unit = () => prefs().tempUnit === 'C' ? '°C' : '°F';
+
+function applyPrefs(p = prefs()) {
+  const root = document.documentElement;
+  const title = p.title || 'Closet';
+  $('.topbar h1').textContent = title;
+  document.title = title;
+  root.dataset.theme = p.theme === 'dark' ? 'dark' : 'light';
+  root.style.setProperty('--tile', TILE_SIZES[p.tileSize] || TILE_SIZES.medium);
+  if (p.accent) { root.style.setProperty('--accent', p.accent); delete root.dataset.accentDefault; }
+  else { root.style.removeProperty('--accent'); root.dataset.accentDefault = ''; }
+  // Hidden features
+  const planBtn = (pane) => $(`#plan-seg [data-pane=${pane}]`);
+  planBtn('today').hidden = prefHidden('today');
+  planBtn('trips').hidden = prefHidden('trips');
+  $('#ins-seg [data-pane=wishlist]').hidden = prefHidden('wishlist');
+  $('#ins-seg').hidden = prefHidden('wishlist');
+  const on = $('#plan-seg button.on');
+  if (on && on.hidden) $('#plan-seg [data-pane=outfits]').click();
+  const insOn = $('#ins-seg button.on');
+  if (insOn && insOn.hidden) $('#ins-seg [data-pane=insights]').click();
+  document.querySelectorAll('.maintainer').forEach((el) => { el.textContent = MAINTAINER; });
+}
+
+function sortItems(list) {
+  const by = prefs().sort;
+  const key = {
+    newest: (it) => String(it.date_added || ''),
+    added: (it) => String(it.date_added || ''),
+    brand: (it) => String(it.brand || '~').toLowerCase(),
+    color: (it) => String(it.color_primary || '~').toLowerCase(),
+    price: (it) => Number(it.price_paid) || 0,
+  }[by];
+  if (!key) return list;
+  const out = [...list].sort((a, b) => {
+    const x = key(a), y = key(b);
+    return typeof x === 'number' ? x - y : x.localeCompare(y);
+  });
+  return by === 'newest' || by === 'price' ? out.reverse() : out;
+}
+
+// ---------- turning a typed or spoken suggestion into changes ----------
+
+const clean = (v) => String(v || '').replace(/^(the|a|an)\s+/i, '').replace(/["“”'.!?]+$/g, '').replace(/^["“”']+/, '').trim();
+const titleWords = (v) => clean(v).replace(/\b([a-z])([a-z']*)/g, (w, f, r, i) => (i > 0 && /^(and|or|of|the|for|to|&)$/.test(w)) ? w : f.toUpperCase() + r);
+const findIn = (list, v) => list.find((x) => x.toLowerCase() === clean(v).toLowerCase());
+const plural = (v) => {
+  const c = clean(v);
+  return findIn(state.settings.categories, c) || findIn(state.settings.categories, c + 's') || findIn(state.settings.categories, c.replace(/s$/i, '')) || '';
+};
+
+function parseClause(raw) {
+  const c = raw.trim().replace(/^(and|also|then|plus|ok|okay)\s+/i, '').replace(/^(please|can you|could you|i want to|i'd like to|i would like to|let's|lets|we should|maybe)\s+/i, '').replace(/\s+please$/i, '').trim();
+  const t = c.toLowerCase();
+  if (!t) return null;
+  let m;
+  const P = (key, value, label) => ({ change: { type: 'setPref', key, value }, label });
+  const featureOf = (s) => Object.keys(FEATURES).find((k) => new RegExp('\\b' + k + '\\b').test(s));
+
+  // hide / show features (checked before "remove category")
+  if ((m = t.match(/^(hide|turn off|remove|get rid of|disable)\s+(?:the\s+)?(today|trips?|wish ?list|declutter)\b/))) {
+    const f = featureOf(m[2].replace(/\s/g, '').replace(/^trip$/, 'trips'));
+    if (f) return P('hide', [...new Set([...(prefs().hide || []), f])], `Hide ${FEATURES[f]}`);
+  }
+  if ((m = t.match(/^(show|turn on|bring back|enable|unhide)\s+(?:the\s+)?(today|trips?|wish ?list|declutter)\b/))) {
+    const f = featureOf(m[2].replace(/\s/g, '').replace(/^trip$/, 'trips'));
+    if (f) return P('hide', (prefs().hide || []).filter((x) => x !== f), `Show ${FEATURES[f]}`);
+  }
+  // categories, colors, removal reasons
+  if ((m = t.match(/^(?:add|create|make|new)\s+(?:a\s+|an\s+)?(?:new\s+)?(category|section|colou?r|removal reason|reason)\s+(?:for\s+|called\s+|named\s+|of\s+)?(.+)$/))
+    || (m = t.match(/^(?:add|create)\s+(.+?)\s+(?:as\s+)?(?:a\s+|an\s+)?(?:new\s+)?(category|section|colou?r|removal reason)$/))) {
+    const [kindRaw, val] = /category|section|colou?r|reason/.test(m[1]) && !/category|section|colou?r|reason/.test(m[2]) ? [m[1], m[2]] : [m[2], m[1]];
+    const kind = /colou?r/.test(kindRaw) ? 'Color' : /reason/.test(kindRaw) ? 'Reason' : 'Category';
+    const value = titleWords(val);
+    if (!value) return null;
+    const list = kind === 'Color' ? state.settings.colors : kind === 'Reason' ? state.settings.removalReasons : state.settings.categories;
+    if (findIn(list, value)) return { note: `${value} is already a ${kind.toLowerCase()}.` };
+    return { change: { type: 'add' + kind, value }, label: `Add the ${kind === 'Reason' ? 'removal reason' : kind.toLowerCase()} "${value}"` };
+  }
+  if ((m = t.match(/^(?:remove|delete|get rid of|drop)\s+(?:the\s+)?(.+?)\s+(category|section|colou?r)$/))
+    || (m = t.match(/^(?:remove|delete|get rid of|drop)\s+(?:the\s+)?(category|section|colou?r)\s+(.+)$/))) {
+    const [kindRaw, val] = /category|section|colou?r/.test(m[1]) && !/category|section|colou?r/.test(m[2]) ? [m[1], m[2]] : [m[2], m[1]];
+    const isColor = /colou?r/.test(kindRaw);
+    const found = isColor ? findIn(state.settings.colors, val) : plural(val);
+    if (!found) return { note: `There's no ${isColor ? 'color' : 'category'} called "${titleWords(val)}".` };
+    if (!isColor && state.items.some((it) => it.category === found)) return { note: `"${found}" still has items, so it can't be removed. Move those items first.` };
+    return { change: { type: isColor ? 'removeColor' : 'removeCategory', value: found }, label: `Remove the ${isColor ? 'color' : 'category'} "${found}"` };
+  }
+  if ((m = t.match(/^(?:move|put|show)\s+(?:the\s+)?(.+?)\s+(?:category\s+|section\s+)?(?:to\s+)?(?:the\s+)?(?:at\s+the\s+)?(top|first|beginning|start|front|bottom|last|end)\b/))) {
+    const found = plural(m[1]);
+    if (found) {
+      const first = /top|first|beginning|start|front/.test(m[2]);
+      return { change: { type: 'moveCategory', value: found, position: first ? 'first' : 'last' }, label: `Move ${found} to the ${first ? 'top' : 'bottom'}` };
+    }
+  }
+  if ((m = t.match(/^(?:move|put)\s+(?:the\s+)?(.+?)\s+(?:right\s+)?(?:after|below|under)\s+(?:the\s+)?(.+)$/))) {
+    const a = plural(m[1]), b = plural(m[2]);
+    if (a && b) return { change: { type: 'moveCategory', value: a, after: b }, label: `Move ${a} after ${b}` };
+  }
+  // app title
+  if ((m = c.match(/^(?:rename|call|name)\s+(?:the\s+)?(?:app|it|closet|title)\s+(?:to\s+)?(.+)$/i)) || (m = c.match(/^change\s+(?:the\s+)?(?:app'?s?\s+)?(?:title|name)\s+to\s+(.+)$/i))) {
+    const v = clean(m[1]).slice(0, 30);
+    if (v) return P('title', v, `Rename the app to "${v}"`);
+  }
+  // theme
+  if ((/\b(dark|night)\s*(mode|theme)\b/.test(t) || /^(go |switch to |use |make it |turn on )?dark$/.test(t)) && !/\b(turn off|no|disable)\b/.test(t)) return P('theme', 'dark', 'Switch to dark mode');
+  if (/\b(light\s*(mode|theme)|turn off dark( mode)?|white background)\b/.test(t)) return P('theme', 'light', 'Switch to light mode');
+  // tile size
+  if (/\b(bigger|larger|large|huge)\b.*\b(tiles?|pictures?|photos?|images?|squares?|items?)\b|\b(tiles?|pictures?|photos?)\b.*\b(bigger|larger)\b/.test(t)) return P('tileSize', 'large', 'Show bigger pictures (2 across)');
+  if (/\b(smaller|small|tiny|more per (row|screen)|fit more)\b.*\b(tiles?|pictures?|photos?|images?|squares?|items?|screen|row)?/.test(t) && /tile|picture|photo|image|square|item|screen|row|fit/.test(t)) return P('tileSize', 'small', 'Show smaller pictures (4 across)');
+  if (/\b(normal|medium|default|regular)\b.*\b(tiles?|pictures?|photos?|size)\b/.test(t)) return P('tileSize', 'medium', 'Show normal-size pictures (3 across)');
+  // temperature
+  if (/\b(celsius|centigrade|°c)\b/.test(t)) return P('tempUnit', 'C', 'Show temperatures in °C');
+  if (/\b(fahrenheit|°f)\b/.test(t)) return P('tempUnit', 'F', 'Show temperatures in °F');
+  // start tab
+  if ((m = t.match(/\b(?:open|start|launch|begin|land)\s+(?:on|to|with|in|at)\s+(?:the\s+)?(closet|board|outfits?|today|insights|wishlist|add|camera)\b/))) {
+    const tab = TAB_NAMES[m[1]];
+    const name = { board: 'Closet', outfits: 'Outfits', insights: 'Insights', add: 'Add item' }[tab];
+    return P('startTab', tab, `Open the app on ${name}`);
+  }
+  // sorting
+  if ((m = t.match(/\b(?:sort|order|arrange)\b.*?\b(newest|recent|latest|oldest|brand|colou?r|price|cheapest|expensive)\b/))) {
+    const k = m[1];
+    const v = /newest|recent|latest/.test(k) ? 'newest' : k === 'oldest' ? 'added' : /colou?r/.test(k) ? 'color' : /price|cheap|expens/.test(k) ? 'price' : 'brand';
+    const label = { newest: 'newest first', added: 'oldest first', color: 'color', price: 'price, highest first', brand: 'brand' }[v];
+    return P('sort', v, `Sort items by ${label}`);
+  }
+  // accent color
+  if ((m = t.match(/\b(?:accent|button|buttons|main|theme|highlight)\s*colou?r?\s+(?:to\s+|is\s+)?([a-z ]+)$/)) || (m = t.match(/\bmake\s+(?:the\s+)?(?:buttons?|app|accent)\s+([a-z ]+)$/))) {
+    const name = clean(m[1]).toLowerCase();
+    if (ACCENTS[name]) return P('accent', ACCENTS[name], `Make the buttons ${name}`);
+    if (/default|black|normal/.test(name)) return P('accent', '', 'Use the default button color');
+  }
+  return null;
+}
+
+function parseSuggestion(text) {
+  const parts = String(text || '')
+    .split(/[\n;!?]+|\.(?=\s|$)|,|\s+(?:also|then|plus)\s+|\s+and\s+(?=(?:also\s+|then\s+)?(?:please\s+)?(?:add|create|remove|delete|move|put|make|use|hide|show|open|start|sort|rename|call|change|switch|turn|go|dark|light|night|bigger|smaller|larger|celsius|fahrenheit|i)\b)/i)
+    .map((p) => p.trim()).filter(Boolean);
+  const changes = [], labels = [], notes = [], leftover = [];
+  parts.forEach((p) => {
+    const r = parseClause(p);
+    if (r && r.change) { changes.push(r.change); labels.push(r.label); }
+    else if (r && r.note) notes.push(r.note);
+    else leftover.push(p);
+  });
+  return { changes, labels, notes, leftover };
+}
+
+// ---------- suggestion UI ----------
+
+let pendingSuggestion = null;
+
+function renderSuggestPreview() {
+  const box = $('#suggest-preview');
+  const s = pendingSuggestion;
+  if (!s) { box.innerHTML = ''; return; }
+  const li = (arr, cls) => arr.map((x) => `<li${cls ? ` class="${cls}"` : ''}>${esc(x)}</li>`).join('');
+  box.innerHTML = `<div class="preview">
+    ${s.labels.length ? `<h4>Changes now:</h4><ul>${li(s.labels)}</ul>` : ''}
+    ${s.notes.length ? `<ul>${li(s.notes, 'later')}</ul>` : ''}
+    ${s.leftover.length ? `<h4>Needs an app update, so it goes to ${esc(MAINTAINER)}:</h4><ul>${li(s.leftover.map((x) => `"${x}"`), 'later')}</ul>` : `<p class="note">${esc(MAINTAINER)} gets a copy of this suggestion too.</p>`}
+    <div class="suggest-row"><button type="button" class="secondary small" id="btn-suggest-cancel">Cancel</button><button type="button" class="primary" id="btn-suggest-go">${s.labels.length ? 'Apply now' : 'Send to ' + esc(MAINTAINER)}</button></div>
+  </div>`;
+  $('#btn-suggest-cancel').onclick = () => { pendingSuggestion = null; renderSuggestPreview(); };
+  $('#btn-suggest-go').onclick = submitSuggestion;
+}
+
+$('#btn-suggest').addEventListener('click', () => {
+  if (!state.config) return toast('Connect your closet first.');
+  const text = $('#suggest-text').value.trim();
+  if (!text) return toast('Type or say a suggestion first.');
+  pendingSuggestion = { text, ...parseSuggestion(text) };
+  renderSuggestPreview();
+});
+
+async function submitSuggestion() {
+  const s = pendingSuggestion;
+  if (!s) return;
+  const btn = $('#btn-suggest-go');
+  btn.disabled = true;
+  let applied = [];
+  try {
+    if (s.changes.length) {
+      const { settings } = await api('customize', { changes: s.changes });
+      state.settings = settings;
+      writeJSON(SETTINGS_KEY, state.settings);
+      applied = s.labels;
+      applyPrefs();
+      fillPickers();
+      renderBoard();
+    }
+  } catch (e) {
+    btn.disabled = false;
+    return toast(navigator.onLine ? 'Could not apply that: ' + e.message : 'Changes need a connection.');
+  }
+  let emailed = false;
+  try { ({ emailed } = await api('suggest', { text: s.text, applied, needs_update: s.leftover.length > 0 })); } catch {}
+  pendingSuggestion = null;
+  $('#suggest-text').value = '';
+  renderSuggestPreview();
+  const done = applied.length ? `Done: ${applied.join(', ')}.` : '';
+  const sent = s.leftover.length ? (emailed ? ` Sent the rest to ${MAINTAINER}.` : ` Saved the rest for ${MAINTAINER} (email was not sent).`) : '';
+  toast((done + sent).trim() || `Thanks! Sent to ${MAINTAINER}.`, null, 5000);
+}
+
+// Voice: use the browser's speech recognition when it exists; otherwise point to keyboard dictation.
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+if (SpeechRec) {
+  $('#btn-mic').hidden = false;
+  $('#btn-mic').addEventListener('click', () => {
+    if (rec) { rec.stop(); return; }
+    try {
+      rec = new SpeechRec();
+      rec.lang = navigator.language || 'en-US';
+      rec.interimResults = true;
+      rec.continuous = false;
+      const box = $('#suggest-text');
+      const before = box.value ? box.value.replace(/\s*$/, ' ') : '';
+      rec.onresult = (e) => {
+        box.value = before + [...e.results].map((r) => r[0].transcript).join(' ');
+      };
+      rec.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+          $('#btn-mic').hidden = true;
+          $('#mic-hint').hidden = false;
+          toast('Voice is not available in this app. Tap the 🎤 on your keyboard instead.');
+        }
+      };
+      rec.onend = () => { rec = null; $('#btn-mic').classList.remove('listening'); };
+      rec.start();
+      $('#btn-mic').classList.add('listening');
+    } catch (e) {
+      rec = null;
+      $('#btn-mic').hidden = true;
+      $('#mic-hint').hidden = false;
+    }
+  });
+} else {
+  $('#mic-hint').hidden = false;
+}
+
 // ---------- start ----------
 
 window.addEventListener('online', flushQueue);
@@ -2041,9 +2302,11 @@ $('#btn-force-update').addEventListener('click', async () => {
 });
 
 fillPickers();
+applyPrefs();
 if (state.config) {
   $('#settings-form [name=url]').value = state.config.url;
   renderBoard();
+  if (prefs().startTab && prefs().startTab !== 'board') show(prefs().startTab);
   refresh().then(flushQueue);
 } else {
   show('settings');
