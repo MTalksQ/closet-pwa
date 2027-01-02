@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2027-01-01.6';
+const APP_VERSION = '2027-01-01.7';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -1420,7 +1420,7 @@ $('#btn-scan-orders').addEventListener('click', async () => {
   $('#btn-import-add').hidden = true;
   status.textContent = 'Searching your email for clothing orders… this can take up to a minute.';
   try {
-    const { orders } = await api('scanOrders', { days: Number($('#import-days').value) });
+    const { orders } = await api('scanOrders', { days: Number($('#import-days').value), include_done: $('#import-all').checked });
     importOrders = orders;
     renderImport();
     status.textContent = orders.length

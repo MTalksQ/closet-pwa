@@ -261,3 +261,4 @@ a.secondary { display: inline-block; padding: 8px 14px; font-size: 14px; font-we
 .imp-img { display: block; width: 72px; height: 72px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
 .dt.have { color: #c27c0e; font-weight: 600; }
 .imp-name { margin: 4px 0 6px; padding: 8px; font-size: 14px; }
+.small-toggle { font-size: 13px; margin-top: 10px; }
