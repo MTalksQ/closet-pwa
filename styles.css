@@ -264,3 +264,4 @@ a.secondary { display: inline-block; padding: 8px 14px; font-size: 14px; font-we
 :root[data-theme=dark] .toast { background: #2c2c2e; }
 :root[data-theme=dark] .filters button.on, :root[data-theme=dark] .chips button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 :root[data-theme=dark][data-accent-default] .filters button.on, :root[data-theme=dark][data-accent-default] .chips button.on { color: #000; }
+.listening-note { color: #ff3b30; }

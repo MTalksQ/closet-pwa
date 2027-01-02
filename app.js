@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2026-12-30.1';
+const APP_VERSION = '2027-01-01.1';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -2234,38 +2234,73 @@ async function submitSuggestion() {
 }
 
 // Voice: use the browser's speech recognition when it exists; otherwise point to keyboard dictation.
+// iPhone Safari doesn't always stop or send "ended" events, so the app stops it itself:
+// on a second tap, after a few seconds of silence, after 30 seconds, or when any other button is tapped.
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
+let recTimers = [];
+function clearRecTimers() { recTimers.forEach(clearTimeout); recTimers = []; }
+function micUi(listening) {
+  const btn = $('#btn-mic');
+  btn.classList.toggle('listening', listening);
+  btn.textContent = listening ? '■' : '🎤';
+  btn.setAttribute('aria-label', listening ? 'Stop listening' : 'Speak your suggestion');
+  $('#mic-status').hidden = !listening;
+}
+function stopListening() {
+  const r = rec;
+  rec = null;
+  clearRecTimers();
+  micUi(false);
+  if (!r) return;
+  r.onresult = null; r.onerror = null; r.onend = null;
+  try { r.stop(); } catch {}
+  setTimeout(() => { try { r.abort(); } catch {} }, 600);
+}
+function voiceUnavailable() {
+  stopListening();
+  $('#btn-mic').hidden = true;
+  $('#mic-hint').hidden = false;
+}
 if (SpeechRec) {
   $('#btn-mic').hidden = false;
   $('#btn-mic').addEventListener('click', () => {
-    if (rec) { rec.stop(); return; }
+    if (rec) return stopListening();
+    const box = $('#suggest-text');
+    const before = box.value ? box.value.replace(/\s*$/, ' ') : '';
+    let r;
     try {
-      rec = new SpeechRec();
-      rec.lang = navigator.language || 'en-US';
-      rec.interimResults = true;
-      rec.continuous = false;
-      const box = $('#suggest-text');
-      const before = box.value ? box.value.replace(/\s*$/, ' ') : '';
-      rec.onresult = (e) => {
-        box.value = before + [...e.results].map((r) => r[0].transcript).join(' ');
-      };
-      rec.onerror = (e) => {
-        if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-          $('#btn-mic').hidden = true;
-          $('#mic-hint').hidden = false;
-          toast('Voice is not available in this app. Tap the 🎤 on your keyboard instead.');
-        }
-      };
-      rec.onend = () => { rec = null; $('#btn-mic').classList.remove('listening'); };
-      rec.start();
-      $('#btn-mic').classList.add('listening');
-    } catch (e) {
-      rec = null;
-      $('#btn-mic').hidden = true;
-      $('#mic-hint').hidden = false;
-    }
+      r = new SpeechRec();
+      r.lang = navigator.language || 'en-US';
+      r.interimResults = true;
+      r.continuous = false;
+    } catch (e) { return voiceUnavailable(); }
+    const silence = () => { clearTimeout(recTimers[0]); recTimers[0] = setTimeout(stopListening, 3000); };
+    r.onresult = (e) => {
+      if (rec !== r) return;
+      box.value = before + [...e.results].map((x) => x[0].transcript).join(' ');
+      silence();
+    };
+    r.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        voiceUnavailable();
+        toast('Voice is not available in this app. Tap the 🎤 on your keyboard instead.');
+      } else {
+        stopListening();
+      }
+    };
+    r.onend = () => { if (rec === r) stopListening(); };
+    rec = r;
+    micUi(true);
+    silence();
+    recTimers[1] = setTimeout(stopListening, 30000);
+    try { r.start(); } catch (e) { voiceUnavailable(); }
   });
+  // Any other tap (Send, a tab, the text box) ends listening first, so nothing feels stuck.
+  document.addEventListener('pointerdown', (e) => {
+    if (rec && !e.target.closest('#btn-mic')) stopListening();
+  }, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopListening(); });
 } else {
   $('#mic-hint').hidden = false;
 }
