@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2027-01-01.3';
+const APP_VERSION = '2027-01-01.6';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -1453,9 +1453,17 @@ function renderImport() {
         <div>${it.img_url && /^https:\/\//.test(it.img_url) ? `<img class="imp-img" src="${esc(it.img_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="nm">${esc(it.name)}</div>
         <div class="dt">${esc([it.color && 'Color ' + it.color, it.size && 'Size ' + it.size, it.price && '$' + it.price, it.qty > 1 && 'Qty ' + it.qty].filter(Boolean).join(' · '))}</div>
         ${it._have ? '<div class="dt have">Already in your closet</div>' : ''}
+        ${it.needs_name ? `<input class="imp-name" placeholder="The email only gives a style number. What is it?" value="${esc(it._name || '')}">` : ''}
         <select aria-label="Category">${catOpts(it._cat)}</select></div>`;
       row.querySelector('input').onchange = (e) => { it._on = e.target.checked; updateImportButton(); };
       row.querySelector('select').onchange = (e) => { it._cat = e.target.value; updateImportButton(); };
+      const nameBox = row.querySelector('.imp-name');
+      if (nameBox) nameBox.oninput = (e) => {
+        it._name = e.target.value.trim();
+        const g = guessCategory(it._name);
+        if (g && !it._catTouched) { it._cat = g; row.querySelector('select').value = g; updateImportButton(); }
+      };
+      row.querySelector('select').addEventListener('change', () => { it._catTouched = true; });
       card.appendChild(row);
     });
     const skip = document.createElement('button');
@@ -1551,7 +1559,8 @@ $('#btn-import-add').addEventListener('click', async () => {
       const photo = it.img_url ? await orderPhoto(o, it) : null;
       if (photo) withPhotos++;
       const color = matchColor(it.color);
-      const sub = (it.name.match(SUBTYPE) || [''])[0];
+      const label = it._name || (it.needs_name ? '' : it.name);
+      const sub = ((it._name || it.name).match(SUBTYPE) || [''])[0];
       const fields = {
         category: it._cat,
         subcategory: sub ? titleCase(sub).replace(/^T-?shirt$|^Tee$/i, 'T-shirt') : '',
@@ -1561,7 +1570,7 @@ $('#btn-import-add').addEventListener('click', async () => {
         size: normSize(it.size),
         price_paid: it.price ? Number(it.price) : '',
         purchase_date: o.date,
-        notes: [it.details || [it.name, it.color && 'Color: ' + it.color].filter(Boolean).join(' · '), it.qty > 1 ? `Bought ${it.qty}` : ''].filter(Boolean).join(' · '),
+        notes: [it._name, it.details || [label, it.color && 'Color: ' + it.color].filter(Boolean).join(' · '), it.qty > 1 ? `Bought ${it.qty}` : ''].filter(Boolean).join(' · ').replace(/\bStyle:?\s*[A-Z0-9_\-.\/]*\d[A-Z0-9_\-.\/]*\s*(·\s*)?/gi, '').replace(/\s*·\s*$/, ''),
       };
       await db.put('queue', { item: { item_id: crypto.randomUUID(), ...fields }, tile: photo ? photo.tile : null, original: photo ? photo.original : null });
       added++;
