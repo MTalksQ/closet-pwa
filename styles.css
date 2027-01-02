@@ -266,3 +266,4 @@ a.secondary { display: inline-block; padding: 8px 14px; font-size: 14px; font-we
 :root[data-theme=dark][data-accent-default] .filters button.on, :root[data-theme=dark][data-accent-default] .chips button.on { color: #000; }
 .listening-note { color: #ff3b30; }
 .imp-img { display: block; width: 72px; height: 72px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; }
+.dt.have { color: #c27c0e; font-weight: 600; }

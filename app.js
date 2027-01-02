@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2027-01-01.2';
+const APP_VERSION = '2027-01-01.3';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -586,7 +586,20 @@ async function onBarcode(code) {
 function matchColor(text) {
   const t = String(text).toLowerCase();
   const colors = [...state.settings.colors].sort((a, b) => b.length - a.length);
-  return colors.find((c) => t === c.toLowerCase()) || colors.find((c) => t.includes(c.toLowerCase())) || '';
+  const direct = colors.find((c) => t === c.toLowerCase()) || colors.find((c) => t.includes(c.toLowerCase()));
+  if (direct) return direct;
+  // Store color names like "Heathered Sassy Sage" -> the closest basic color in Settings.
+  const SYN = [
+    [/sage|mint|forest|emerald|jade|moss|pine|kelly|hunter|eucalyptus/, 'Green'], [/khaki|camel|sand|taupe|biscuit|fawn/, 'Tan'],
+    [/ivory|bone|off[- ]?white|ecru|oat|vanilla|natural/, 'Cream'], [/heather|grey|graphite|slate|silver|ash|stone/, 'Gray'],
+    [/indigo|cobalt|royal|azure|sapphire/, 'Blue'], [/sky|powder|baby blue|ice/, 'Light Blue'], [/midnight|ink/, 'Navy'],
+    [/wine|maroon|oxblood|merlot|cabernet|plum/, 'Burgundy'], [/blush|rose|fuchsia|magenta|berry|peony/, 'Pink'],
+    [/lilac|lavender|violet|mauve|grape/, 'Purple'], [/rust|terracotta|coral|tangerine|apricot|peach/, 'Orange'],
+    [/mustard|lemon|gold(?!en)|butter|sunflower/, 'Yellow'], [/chocolate|espresso|mocha|cocoa|walnut|chestnut|cognac|tobacco/, 'Brown'],
+    [/scarlet|crimson|cherry|ruby|tomato/, 'Red'], [/onyx|jet|obsidian/, 'Black'], [/army|olive|military/, 'Olive'], [/chambray|washed|stonewash|wash/, 'Denim'],
+  ];
+  const hit = SYN.find(([re, c]) => re.test(t) && colors.includes(c));
+  return hit ? hit[1] : '';
 }
 
 const pickValue = (field) => {
@@ -1432,12 +1445,14 @@ function renderImport() {
     card.innerHTML = `<h3>${esc(o.store || 'Order')}</h3><div class="meta">${esc(niceDate(o.date))} · ${esc(o.subject)}</div>`;
     o.items.forEach((it, ii) => {
       it._cat = it._cat ?? guessCategory(it.name);
-      it._on = it._on ?? true;
+      it._have = it._have ?? alreadyInCloset(o, it);
+      it._on = it._on ?? !it._have;
       const row = document.createElement('div');
       row.className = 'imp';
       row.innerHTML = `<input type="checkbox" ${it._on ? 'checked' : ''} aria-label="Add this item">
         <div>${it.img_url && /^https:\/\//.test(it.img_url) ? `<img class="imp-img" src="${esc(it.img_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="nm">${esc(it.name)}</div>
         <div class="dt">${esc([it.color && 'Color ' + it.color, it.size && 'Size ' + it.size, it.price && '$' + it.price, it.qty > 1 && 'Qty ' + it.qty].filter(Boolean).join(' · '))}</div>
+        ${it._have ? '<div class="dt have">Already in your closet</div>' : ''}
         <select aria-label="Category">${catOpts(it._cat)}</select></div>`;
       row.querySelector('input').onchange = (e) => { it._on = e.target.checked; updateImportButton(); };
       row.querySelector('select').onchange = (e) => { it._cat = e.target.value; updateImportButton(); };
@@ -1447,8 +1462,11 @@ function renderImport() {
     skip.type = 'button';
     skip.className = 'link skip';
     skip.textContent = 'Not clothing, hide this order';
+    if (o.also_ids && o.also_ids.length) {
+      card.querySelector('.meta').insertAdjacentHTML('beforeend', ` · also in ${o.also_ids.length} later email${o.also_ids.length === 1 ? '' : 's'} (shipping, delivery)`);
+    }
     skip.onclick = async () => {
-      try { await api('markImported', { message_ids: [o.message_id] }); } catch {}
+      try { await api('markImported', { message_ids: [o.message_id, ...(o.also_ids || [])] }); } catch {}
       importOrders.splice(oi, 1);
       renderImport();
     };
@@ -1468,9 +1486,21 @@ function updateImportButton() {
 // Product photos come from the order email through the script (so the browser
 // never has to load another site's image into a canvas). Each one becomes a tile:
 // white edges trimmed, centered on white.
-async function orderPhoto(o, index) {
+// Is this piece already in the closet (imported before, or added by hand)?
+function alreadyInCloset(o, it) {
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const name = norm(it.name), size = norm(normSize(it.size)), color = norm(it.color);
+  return state.items.some((x) => {
+    const notes = norm(x.notes);
+    return notes.startsWith(name) && norm(x.size) === size
+      && (!color || notes.includes(color) || norm(x.color_primary) === color)
+      && (!x.store || norm(x.store) === norm(o.store));
+  });
+}
+
+async function orderPhoto(o, it) {
   try {
-    const { image } = await api('orderImage', { message_id: o.message_id, index });
+    const { image } = await api('orderImage', { message_id: it.img_from || o.message_id, index: it.img_from ? it.img_index : it.index });
     if (!image) return null;
     const bytes = Uint8Array.from(atob(image.base64), (c) => c.charCodeAt(0));
     const img = await loadImage(new Blob([bytes], { type: image.mime }));
@@ -1515,10 +1545,10 @@ $('#btn-import-add').addEventListener('click', async () => {
   const done = [];
   const total = importOrders.reduce((n, o) => n + o.items.filter((x) => x._on && x._cat).length, 0);
   for (const o of importOrders) {
-    for (const [index, it] of o.items.entries()) {
+    for (const it of o.items) {
       if (!it._on || !it._cat) continue;
       $('#import-status').textContent = `Adding ${added + 1} of ${total}${it.img_url ? ' (getting the photo)' : ''}…`;
-      const photo = it.img_url ? await orderPhoto(o, index) : null;
+      const photo = it.img_url ? await orderPhoto(o, it) : null;
       if (photo) withPhotos++;
       const color = matchColor(it.color);
       const sub = (it.name.match(SUBTYPE) || [''])[0];
@@ -1531,12 +1561,12 @@ $('#btn-import-add').addEventListener('click', async () => {
         size: normSize(it.size),
         price_paid: it.price ? Number(it.price) : '',
         purchase_date: o.date,
-        notes: [it.name, it.color && !color ? `Color: ${it.color}` : '', it.qty > 1 ? `Bought ${it.qty}` : ''].filter(Boolean).join(' · '),
+        notes: [it.details || [it.name, it.color && 'Color: ' + it.color].filter(Boolean).join(' · '), it.qty > 1 ? `Bought ${it.qty}` : ''].filter(Boolean).join(' · '),
       };
       await db.put('queue', { item: { item_id: crypto.randomUUID(), ...fields }, tile: photo ? photo.tile : null, original: photo ? photo.original : null });
       added++;
     }
-    done.push(o.message_id);
+    done.push(o.message_id, ...(o.also_ids || []));
   }
   try { await api('markImported', { message_ids: done }); } catch {}
   importOrders = [];
