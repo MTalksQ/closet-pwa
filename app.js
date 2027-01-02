@@ -7,7 +7,7 @@
 const $ = (sel) => document.querySelector(sel);
 const CFG_KEY = 'closet.config';
 const ITEMS_KEY = 'closet.items';
-const APP_VERSION = '2027-01-01.1';
+const APP_VERSION = '2027-01-01.2';
 const SETTINGS_KEY = 'closet.settings';
 const OPTS_KEY = 'closet.options';
 const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
@@ -1436,7 +1436,7 @@ function renderImport() {
       const row = document.createElement('div');
       row.className = 'imp';
       row.innerHTML = `<input type="checkbox" ${it._on ? 'checked' : ''} aria-label="Add this item">
-        <div><div class="nm">${esc(it.name)}</div>
+        <div>${it.img_url && /^https:\/\//.test(it.img_url) ? `<img class="imp-img" src="${esc(it.img_url)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="nm">${esc(it.name)}</div>
         <div class="dt">${esc([it.color && 'Color ' + it.color, it.size && 'Size ' + it.size, it.price && '$' + it.price, it.qty > 1 && 'Qty ' + it.qty].filter(Boolean).join(' · '))}</div>
         <select aria-label="Category">${catOpts(it._cat)}</select></div>`;
       row.querySelector('input').onchange = (e) => { it._on = e.target.checked; updateImportButton(); };
@@ -1465,13 +1465,61 @@ function updateImportButton() {
   btn.disabled = !chosen.length || missingCat > 0;
   btn.textContent = missingCat ? `Pick a category for ${missingCat} item${missingCat === 1 ? '' : 's'}` : `Add ${chosen.length} item${chosen.length === 1 ? '' : 's'}`;
 }
+// Product photos come from the order email through the script (so the browser
+// never has to load another site's image into a canvas). Each one becomes a tile:
+// white edges trimmed, centered on white.
+async function orderPhoto(o, index) {
+  try {
+    const { image } = await api('orderImage', { message_id: o.message_id, index });
+    if (!image) return null;
+    const bytes = Uint8Array.from(atob(image.base64), (c) => c.charCodeAt(0));
+    const img = await loadImage(new Blob([bytes], { type: image.mime }));
+    const full = toCanvas(img, 1600);
+    return { tile: toTile(full, contentBox(full)), original: encode(full) };
+  } catch (e) {
+    return null;
+  }
+}
+
+// Bounding box of the non-white part of an image, so product shots fill the tile.
+function contentBox(canvas) {
+  const w = canvas.width, h = canvas.height;
+  const s = Math.min(1, 400 / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+  const x = c.getContext('2d');
+  x.drawImage(canvas, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height).data;
+  let minX = c.width, minY = c.height, maxX = -1, maxY = -1;
+  for (let y = 0; y < c.height; y++) {
+    for (let i = 0; i < c.width; i++) {
+      const k = (y * c.width + i) * 4;
+      if (d[k] < 238 || d[k + 1] < 238 || d[k + 2] < 238) {
+        if (i < minX) minX = i; if (i > maxX) maxX = i;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < 0) return null;
+  const pad = 2;
+  return {
+    x: Math.max(0, (minX - pad) / s), y: Math.max(0, (minY - pad) / s),
+    w: Math.min(w, (maxX - minX + 1 + pad * 2) / s), h: Math.min(h, (maxY - minY + 1 + pad * 2) / s),
+  };
+}
+
 $('#btn-import-add').addEventListener('click', async () => {
   const btn = $('#btn-import-add');
   btn.disabled = true;
-  let added = 0;
+  let added = 0, withPhotos = 0;
   const done = [];
+  const total = importOrders.reduce((n, o) => n + o.items.filter((x) => x._on && x._cat).length, 0);
   for (const o of importOrders) {
-    for (const it of o.items.filter((x) => x._on && x._cat)) {
+    for (const [index, it] of o.items.entries()) {
+      if (!it._on || !it._cat) continue;
+      $('#import-status').textContent = `Adding ${added + 1} of ${total}${it.img_url ? ' (getting the photo)' : ''}…`;
+      const photo = it.img_url ? await orderPhoto(o, index) : null;
+      if (photo) withPhotos++;
       const color = matchColor(it.color);
       const sub = (it.name.match(SUBTYPE) || [''])[0];
       const fields = {
@@ -1485,7 +1533,7 @@ $('#btn-import-add').addEventListener('click', async () => {
         purchase_date: o.date,
         notes: [it.name, it.color && !color ? `Color: ${it.color}` : '', it.qty > 1 ? `Bought ${it.qty}` : ''].filter(Boolean).join(' · '),
       };
-      await db.put('queue', { item: { item_id: crypto.randomUUID(), ...fields }, tile: null, original: null });
+      await db.put('queue', { item: { item_id: crypto.randomUUID(), ...fields }, tile: photo ? photo.tile : null, original: photo ? photo.original : null });
       added++;
     }
     done.push(o.message_id);
@@ -1495,7 +1543,8 @@ $('#btn-import-add').addEventListener('click', async () => {
   $('#import-results').innerHTML = '';
   btn.hidden = true;
   $('#import-status').textContent = '';
-  toast(`Added ${added} items. They show under Needs details until they have photos.`);
+  const noPhoto = added - withPhotos;
+  toast(`Added ${added} items${withPhotos ? `, ${withPhotos} with the store's photo` : ''}.${noPhoto ? ` ${noPhoto} need a photo (see Needs details).` : ''}`, null, 5000);
   show('board');
   flushQueue();
   fillPicks();
